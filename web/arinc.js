@@ -2773,8 +2773,9 @@ function syncCmcFromResponse(res, s, fromPoll = false) {
     if (idx >= 0) cmcState.timeConstantIdx = idx;
   }
   if (!fromPoll && res.current_slide) cmcState.currentSlide = res.current_slide;
-  if (res.tx_params) cmcState.txParams = { ...cmcState.txParams, ...res.tx_params };
-  if (res.aircraft_config) cmcState.aircraftConfig = { ...cmcState.aircraftConfig, ...res.aircraft_config };
+  const editingTx = fromPoll && cmcState.currentSlide === "edit_tx";
+  if (res.tx_params && !editingTx) cmcState.txParams = { ...cmcState.txParams, ...res.tx_params };
+  if (res.aircraft_config && !editingTx) cmcState.aircraftConfig = { ...cmcState.aircraftConfig, ...res.aircraft_config };
   if (res.cmd_summary) cmcState.cmdSummary = { ...cmcState.cmdSummary, ...res.cmd_summary };
   if (res.last_cmd_word !== undefined) cmcState.lastCmdWord = res.last_cmd_word;
   if (res.channels) cmcState.channels = { ...cmcState.channels, ...res.channels };
@@ -3208,6 +3209,9 @@ function renderCmcSlide3EditTx(container, r, s) {
 
   const commitTx = async () => {
     const statusEl = card.querySelector("#cmc-s3-status");
+    card.querySelectorAll("#cmc-tx-inputs [data-tx-key]").forEach((inp) => {
+      cmcState.txParams[inp.dataset.txKey] = inp.value.trim();
+    });
     try {
       const res = await api("/api/arinc/cmc/tx-data", {
         method: "POST",
@@ -3217,7 +3221,14 @@ function renderCmcSlide3EditTx(container, r, s) {
         }),
       });
       if (res) syncCmcFromResponse(res, s, false);
-      if (statusEl) statusEl.textContent = "TRANSMITTED LABELS 260, 125, 126, 233-236, 170";
+      if (statusEl) {
+        const words = (res && (res.encoded_words || res.last_tx_words)) || [];
+        const w126 = words.find((w) => String(w.label) === "126");
+        const w170 = words.find((w) => String(w.label) === "170");
+        statusEl.textContent = (w126 && w170)
+          ? `TRANSMITTED · LBL 126: ${w126.hex} · LBL 170: ${w170.hex}`
+          : "TRANSMITTED LABELS 260, 125, 126, 233-236, 170";
+      }
     } catch (err) {
       if (statusEl) statusEl.textContent = `TX ERROR: ${err.message}`;
     }
