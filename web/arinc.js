@@ -3642,7 +3642,8 @@ function renderCmcSlide6Channels(container, r, s) {
       user_configure: "User Configure", setup_txrx: "Setup TX/RX",
       avionics_lru: "Avionics LRU", lru_format: "LRU Format", standard_lru: "Standard LRU", hf_screen: "HF COMM", vhf_align: "VHF ALIGN",
       dme_config: "DME Config", dme_single: "DME Single", dme_multi: "DME Multi", dme_standard: "DME Standard Nav",
-      dme_diagnostic: "DME Live Diagnostic",
+      lru_diagnostic: "Live Diagnostic",
+      dme_diagnostic: "Live Diagnostic",
       mmr_menu: "MMR", mmr_format: "MMR Format",
       cfds_lru: "CFDS LRU", cfds_edit_tx: "Edit TX", cfds_op_modes: "Op Modes",
       cfds_config_channels: "Config Channels",
@@ -3861,7 +3862,7 @@ function renderCmcSlide6Channels(container, r, s) {
     const key = viewKey(s);
     const view = s.screen_stack ? s.screen_stack[s.screen_stack.length - 1] : "mode_select";
     if (!force && key === lastViewKey) {
-      if (view === "dme_diagnostic") return;
+      if (view === "lru_diagnostic" || view === "dme_diagnostic") return;
       if (view === "dme_single") {
         patchDmeSingleRx(s);
         return;
@@ -3901,7 +3902,8 @@ function renderCmcSlide6Channels(container, r, s) {
     }
     lastViewKey = key;
     renderBreadcrumb(s);
-    if (view !== "dme_diagnostic") {
+    if (view !== "lru_diagnostic" && view !== "dme_diagnostic") {
+      stopLruDiagTimer();
       stopDmeDiagTimer();
     }
     const r = root();
@@ -3909,7 +3911,7 @@ function renderCmcSlide6Channels(container, r, s) {
     if (view === "mode_select") renderModeSelect(r, s);
     else if (view === "label_library") renderLabelLibrary(r, s);
     else if (view === "standard") renderStandardHub(r, s);
-    else if (view === "dme_diagnostic") renderDmeDiagnostic(r, s);
+    else if (view === "lru_diagnostic" || view === "dme_diagnostic") renderLruDiagnostic(r, s);
     else if (view === "dme_config") renderDmeConfig(r, s);
     else if (view === "dme_single") renderDmeSingle(r, s);
     else if (view === "dme_multi") renderDmeMulti(r, s);
@@ -4218,6 +4220,7 @@ function renderLruPicker(r, s) {
       <p class="muted" style="margin:0; font-size:12.5px; white-space:nowrap;">Aeroflex / JcAIR T1200B Avionics Characteristic Set</p>
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex-shrink:0;">
+      <button type="button" class="btn btn-sm" id="btn-lru-live-diag" style="white-space:nowrap;">⚡ Live Diagnostic (Auto-Detect)</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btn-lru-ret-mode" style="white-space:nowrap;">&lt; Operating Modes</button>
     </div>
   `;
@@ -4313,7 +4316,9 @@ function renderLruPicker(r, s) {
 
   p.appendChild(container);
 
-  // Event listener for top return button
+  // Event listeners for top toolbar buttons
+  const topDiag = toolbar.querySelector("#btn-lru-live-diag");
+  if (topDiag) topDiag.addEventListener("click", () => pushScreen("lru_diagnostic"));
   const topRet = toolbar.querySelector("#btn-lru-ret-mode");
   if (topRet) topRet.addEventListener("click", () => popScreen());
 
@@ -7775,7 +7780,6 @@ async function ensureProfiles(force) {
           <p class="muted">Select DME test mode according to Aeroflex T1200 manual</p>
         </div>
         <div style="display:flex; gap:8px;">
-          <button type="button" class="btn btn-outline" id="btn-dme-live-diag">⚡ Live Diagnostic &amp; Echo</button>
           <button type="button" class="btn btn-ghost" id="btn-dme-cfg-back">&lt; Back to LRUs</button>
         </div>
       </div>
@@ -7794,11 +7798,6 @@ async function ensureProfiles(force) {
           <div class="tag">MODE 3</div>
           <h2>Standard Nav Configuration</h2>
           <p>Standard navigation words configuration, BNR distance and BCD station identifier</p>
-        </div>
-        <div class="mode-card" id="btn-dme-card-diag" style="border:1px dashed var(--accent);">
-          <div class="tag" style="background:var(--accent); color:#fff;">DIAGNOSTIC</div>
-          <h2>Live Handshake &amp; Echo Diagnostic</h2>
-          <p>Real-time ARINC 709 handshake, 32-bit protocol analyzer, parity verify, and wiring troubleshooting.</p>
         </div>
       </div>
     `;
@@ -7819,8 +7818,6 @@ async function ensureProfiles(force) {
         render(await api("/api/arinc/dme/mode", { method: "POST", body: JSON.stringify({ mode: "standard" }) }));
       } catch (e) { alert(e.message); }
     };
-    p.querySelector("#btn-dme-live-diag").onclick = () => pushScreen("dme_diagnostic");
-    p.querySelector("#btn-dme-card-diag").onclick = () => pushScreen("dme_diagnostic");
     p.querySelector("#btn-dme-cfg-back").onclick = () => navTo("avionics_lru");
   }
 
@@ -8476,7 +8473,6 @@ async function ensureProfiles(force) {
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-back">&lt; Back to DME Modes</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-lrus">&lt; LRU Select</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-reset" title="Reset all Single Channel settings to factory defaults">↺ Reset Defaults</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-dme-single-diag">⚡ Live Diagnostic</button>
           <button type="button" class="btn btn-sm" id="btn-dme-single-tx">Transmit Active Word</button>
         </div>
       </div>
@@ -9220,7 +9216,6 @@ async function ensureProfiles(force) {
     // Bottom buttons
     p.querySelector("#btn-dme-single-back").onclick = () => navTo("dme_config");
     p.querySelector("#btn-dme-single-lrus").onclick = () => navTo("avionics_lru");
-    p.querySelector("#btn-dme-single-diag").onclick = () => pushScreen("dme_diagnostic");
     p.querySelector("#btn-dme-single-reset").onclick = async () => {
       if (!confirm("Reset DME Single Channel settings to factory defaults?")) return;
       try {
@@ -9354,7 +9349,6 @@ async function ensureProfiles(force) {
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-back">&lt; Back to DME Modes</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-lrus">&lt; LRU Select</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-reset" title="Reset all Multi Channel scan frequencies to factory defaults">↺ Reset Defaults</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-dme-multi-diag">⚡ Live Diagnostic</button>
           <button type="button" class="btn btn-sm" id="btn-dme-multi-tx">Transmit All Lines</button>
         </div>
       </div>
@@ -9678,7 +9672,6 @@ async function ensureProfiles(force) {
     // Bottom action buttons
     p.querySelector("#btn-dme-multi-back").onclick = () => navTo("dme_config");
     p.querySelector("#btn-dme-multi-lrus").onclick = () => navTo("avionics_lru");
-    p.querySelector("#btn-dme-multi-diag").onclick = () => pushScreen("dme_diagnostic");
     p.querySelector("#btn-dme-multi-reset").onclick = async () => {
       if (!confirm("Reset all 6 DME scan channels to factory defaults?")) return;
       try {
@@ -9834,7 +9827,6 @@ async function ensureProfiles(force) {
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-back" style="white-space:nowrap;">&lt; Back to DME Modes</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-lrus" style="white-space:nowrap;">&lt; LRU Select</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-reset" style="white-space:nowrap;" title="Reset all Standard Nav settings to factory defaults">↺ Reset Defaults</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-dme-std-diag" style="white-space:nowrap;">⚡ Live Diagnostic</button>
           <button type="button" class="btn btn-sm" id="btn-dme-std-tx" style="white-space:nowrap;">Transmit Active Word</button>
         </div>
       </div>
@@ -10411,7 +10403,6 @@ async function ensureProfiles(force) {
     // Navigation and Action buttons in toolbar
     p.querySelector("#btn-dme-std-back").onclick = () => selectMode("standard");
     p.querySelector("#btn-dme-std-lrus").onclick = () => navTo("avionics_lru");
-    p.querySelector("#btn-dme-std-diag").onclick = () => pushScreen("dme_diagnostic");
     p.querySelector("#btn-dme-std-reset").onclick = async () => {
       dmeStandardState.activeSlot = 0;
       dmeStandardState.txBus = "A";
@@ -10485,6 +10476,454 @@ async function ensureProfiles(force) {
         alert("TX Failed: " + err.message);
       }
     };
+  }
+
+  // ====================================================================
+  // UNIVERSAL AVIONICS LRU LIVE DIAGNOSTIC & AUTO-DETECT WORKBENCH
+  // Auto-detects LRA, DME, VOR, ILS, MMR, ADF, ATC, VHF, HF, VDR, CFDS/CMC
+  // ====================================================================
+
+  let lruDiagState = {
+    bus: "ALL",
+    probe: "none",
+    simScenario: "auto",
+    selectedWordKey: null,
+    lastData: null,
+    timer: null,
+  };
+
+  function stopLruDiagTimer() {
+    if (lruDiagState.timer) {
+      clearInterval(lruDiagState.timer);
+      lruDiagState.timer = null;
+    }
+  }
+
+  function openDetectedLruProfile(profileId, catalogId) {
+    const targetId = catalogId || profileId;
+    if (!targetId) return;
+    stopLruDiagTimer();
+    const list = (snap && snap.catalog) || [];
+    const found = list.find((c) => c.id === targetId);
+    if (found) {
+      selectCatalog(found);
+      return;
+    }
+    const kind = targetId === "dme" ? "dme"
+      : targetId === "mmr_755" ? "mmr"
+      : targetId === "vhf_align" ? "vhf_align"
+      : (targetId === "hf_719" || targetId === "hfdu_753" || targetId === "hfdr_753") ? "hf"
+      : "lru";
+    selectCatalog({ id: targetId, kind, title: targetId });
+  }
+
+  async function runLruDiagnostic({ post = false } = {}) {
+    try {
+      let data;
+      if (post) {
+        data = await api("/api/arinc/lru/diagnostic", {
+          method: "POST",
+          body: JSON.stringify({
+            bus: lruDiagState.bus,
+            probe: lruDiagState.probe,
+            sim_scenario: lruDiagState.simScenario,
+          }),
+        });
+      } else {
+        const qs = `bus=${encodeURIComponent(lruDiagState.bus)}&probe=none&sim_scenario=${encodeURIComponent(lruDiagState.simScenario)}`;
+        data = await api(`/api/arinc/lru/diagnostic?${qs}`);
+      }
+      lruDiagState.lastData = data;
+      updateLruDiagDom(data);
+    } catch (e) {
+      console.warn("LRU diagnostic error:", e);
+    }
+  }
+
+  function updateLruDiagDom(data) {
+    if (!data) return;
+
+    // 1. Hardware info bar
+    const hwModel = document.getElementById("lru-hw-model");
+    const hwDesc = document.getElementById("lru-hw-desc");
+    const hwPort = document.getElementById("lru-hw-port");
+    if (hwModel && hwDesc && hwPort) {
+      const hw = data.hardware || {};
+      if (data.is_real_hardware) {
+        hwModel.textContent = hw.model || "Ballard OmniBus II";
+        hwDesc.textContent = `Core ${hw.active_core ?? 0} · ${hw.active_port || "P1 Upper"} · Live Hardware RX Scan (${data.bus_scope})`;
+        hwPort.textContent = hw.active_port || "PORT P1 (UPPER)";
+        hwPort.style.background = "#0d9488";
+      } else {
+        hwModel.textContent = "SIMULATION MODE";
+        hwDesc.textContent = "No Ballard hardware active · Select an LRU Simulation Preset below to verify auto-detection";
+        hwPort.textContent = "SIM ENGINE";
+        hwPort.style.background = "#64748b";
+      }
+    }
+
+    // 2. Auto-detect hero banner
+    const banner = document.getElementById("lru-diag-banner");
+    const iconEl = document.getElementById("lru-diag-icon");
+    const titleEl = document.getElementById("lru-diag-title");
+    const detailEl = document.getElementById("lru-diag-detail");
+    const badgeEl = document.getElementById("lru-diag-badge");
+    const openBtn = document.getElementById("btn-lru-diag-open");
+    if (banner && titleEl && detailEl) {
+      banner.classList.remove("status-ok", "status-warn", "status-danger");
+      if (data.status_level === "ok") {
+        banner.classList.add("status-ok");
+        if (iconEl) iconEl.textContent = "✅";
+      } else if (data.status_level === "warn") {
+        banner.classList.add("status-warn");
+        if (iconEl) iconEl.textContent = "⚠️";
+      } else {
+        banner.classList.add("status-danger");
+        if (iconEl) iconEl.textContent = "📡";
+      }
+      titleEl.textContent = data.status || "SCANNING...";
+      detailEl.textContent = data.detail || "";
+      if (badgeEl) {
+        if (data.detected) {
+          badgeEl.textContent = `${data.detected.confidence}% MATCH · ${data.detected.characteristic}`;
+          badgeEl.className = "dme-diag-tag-ok";
+        } else if (data.status_code === "UNKNOWN_TRAFFIC") {
+          badgeEl.textContent = `${(data.observed_words || []).length} LABELS RX`;
+          badgeEl.className = "dme-diag-tag-warn";
+        } else {
+          badgeEl.textContent = "LISTENING";
+          badgeEl.className = "dme-diag-tag-err";
+        }
+      }
+      if (openBtn) {
+        const det = data.detected;
+        if (det && (det.profile_id || det.catalog_id)) {
+          openBtn.style.display = "inline-flex";
+          openBtn.textContent = `Open ${det.name} Test Screen →`;
+          openBtn.onclick = () => openDetectedLruProfile(det.profile_id, det.catalog_id);
+        } else {
+          openBtn.style.display = "none";
+          openBtn.onclick = null;
+        }
+      }
+    }
+
+    // 3. Summary KPI pills
+    const kpiLru = document.getElementById("lru-kpi-name");
+    const kpiEq = document.getElementById("lru-kpi-eq");
+    const kpiBus = document.getElementById("lru-kpi-bus");
+    const kpiCnt = document.getElementById("lru-kpi-count");
+    if (kpiLru) kpiLru.textContent = data.detected ? data.detected.name : (data.status_code === "UNKNOWN_TRAFFIC" ? "UNCLASSIFIED" : "NONE");
+    if (kpiEq) kpiEq.textContent = data.eq_id_377 ? `0x${data.eq_id_377} (LBL 377)` : "—";
+    if (kpiBus) kpiBus.textContent = (data.active_buses && data.active_buses.length) ? data.active_buses.map((b) => `RX-${b}`).join(", ") : "NONE";
+    if (kpiCnt) kpiCnt.textContent = `${(data.observed_words || []).length} labels · ${data.total_rx_hits || 0} hits`;
+
+    // 4. Observed words table
+    const tbody = document.getElementById("lru-words-tbody");
+    const words = data.observed_words || [];
+    if (tbody) {
+      if (!words.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">No active ARINC 429 words received within 3.0s window. Connect an LRU (LRA, DME, VOR, ILS, ADF, ATC, VHF, HF) or trigger DME Wake-Up Probe.</td></tr>`;
+      } else {
+        if (!lruDiagState.selectedWordKey || !words.some((w) => `${w.bus}:${w.label}` === lruDiagState.selectedWordKey)) {
+          lruDiagState.selectedWordKey = `${words[0].bus}:${words[0].label}`;
+        }
+        tbody.innerHTML = words.map((w) => {
+          const wKey = `${w.bus}:${w.label}`;
+          const active = wKey === lruDiagState.selectedWordKey;
+          const parColor = w.parity_odd ? "#0d9488" : "#dc2626";
+          return `
+            <tr data-wkey="${escAttr(wKey)}" style="cursor:pointer;${active ? "background:rgba(13,148,136,0.09);font-weight:600;" : ""}">
+              <td class="mono">RX-${escAttr(w.bus)}</td>
+              <td class="mono"><strong>${escAttr(w.label)}</strong></td>
+              <td>${escAttr(w.funct || "-")}</td>
+              <td class="mono">${escAttr(w.data_text || "-")}</td>
+              <td class="mono">${escAttr(w.ssm || "-")}</td>
+              <td class="mono" style="color:${parColor};font-weight:700;">${escAttr(w.parity || "-")}</td>
+              <td class="mono">${escAttr(w.hex || "-")}</td>
+              <td class="mono">${w.hits || 0}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+    }
+
+    // 5. 32-Bit Dissector for selected word
+    const disBox = document.getElementById("lru-word-dissector");
+    if (disBox) {
+      const sel = words.find((w) => `${w.bus}:${w.label}` === lruDiagState.selectedWordKey) || words[0];
+      if (!sel) {
+        disBox.innerHTML = `<span class="muted" style="font-size:12px;">Select a received label above to inspect its 32-bit ARINC 429 fields.</span>`;
+      } else {
+        disBox.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+            <span class="mono" style="font-weight:700;font-size:12.5px;">RX-${escAttr(sel.bus)} · LBL ${escAttr(sel.label)} (${escAttr(sel.funct)})</span>
+            <span class="mono" style="font-size:12px;color:#0d9488;font-weight:700;">${escAttr(sel.hex)} · ${escAttr(sel.parity)}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(5,auto);gap:6px;font-family:var(--mono,monospace);font-size:11.5px;">
+            <div style="padding:5px 7px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:#fff;">
+              <div style="font-size:9.5px;color:#64748b;">BIT 32 (PAR)</div>
+              <div style="font-weight:700;color:${sel.parity_odd ? "#0d9488" : "#dc2626"};">${escAttr(sel.bit32_parity)}</div>
+            </div>
+            <div style="padding:5px 7px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:#fff;">
+              <div style="font-size:9.5px;color:#64748b;">BITS 31-30 (SSM)</div>
+              <div style="font-weight:700;">${escAttr(sel.bits31_30_ssm)} (${escAttr(sel.ssm)})</div>
+            </div>
+            <div style="padding:5px 7px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:#fff;">
+              <div style="font-size:9.5px;color:#64748b;">BITS 29-11 (DATA)</div>
+              <div style="font-weight:700;">${escAttr(sel.bits29_11_data)}</div>
+            </div>
+            <div style="padding:5px 7px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:#fff;">
+              <div style="font-size:9.5px;color:#64748b;">BITS 10-9 (SDI)</div>
+              <div style="font-weight:700;">${escAttr(sel.bits10_9_sdi)}</div>
+            </div>
+            <div style="padding:5px 7px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:#fff;">
+              <div style="font-size:9.5px;color:#64748b;">BITS 8-1 (LBL)</div>
+              <div style="font-weight:700;">${escAttr(sel.bits8_1_label)} (${escAttr(sel.label)})</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // 6. Ranked LRU candidates
+    const candBox = document.getElementById("lru-candidates-list");
+    if (candBox) {
+      const cands = data.candidates || [];
+      if (!cands.length) {
+        candBox.innerHTML = `<div class="muted" style="font-size:12px;padding:6px 0;">Waiting for identifiable ARINC 429 signature labels (164/165 LRA, 202/201/035 DME, 222 VOR, 173/174 ILS, 162 ADF, 031/203 ATC, 377 EQ ID)...</div>`;
+      } else {
+        candBox.innerHTML = cands.map((c, idx) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 9px;border:1px solid ${idx === 0 ? "#0d9488" : "var(--border,#e2e8f0)"};border-radius:8px;background:${idx === 0 ? "rgba(13,148,136,0.05)" : "#fff"};margin-bottom:6px;">
+            <div style="min-width:0;">
+              <div style="font-weight:700;font-size:12.5px;">#${idx + 1} ${escAttr(c.name)} <span class="muted" style="font-weight:500;">(${escAttr(c.characteristic)})</span></div>
+              <div class="muted" style="font-size:11px;">${escAttr(c.method)}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <span class="pill" style="font-size:11px;font-weight:700;background:${idx === 0 ? "#0d9488" : "#64748b"};color:#fff;">${c.confidence}%</span>
+              ${(c.profile_id || c.catalog_id) ? `<button type="button" class="btn btn-sm btn-ghost" data-open-prof="${escAttr(c.profile_id || c.catalog_id)}">Open →</button>` : ""}
+            </div>
+          </div>
+        `).join("");
+      }
+    }
+
+    // 7. Physical 8-Channel RX Activity (CH 0..7)
+    const chBox = document.getElementById("lru-ch-activity");
+    if (chBox) {
+      const act = data.channel_activity || {};
+      const rxList = act.rx || [];
+      const busNames = { 0: "CH 0 (RX-A)", 1: "CH 1 (AUX)", 2: "CH 2 (RX-B)", 3: "CH 3 (AUX)", 4: "CH 4 (RX-C)", 5: "CH 5 (AUX)", 6: "CH 6 (RX-D)", 7: "CH 7 (AUX)" };
+      const byCh = {};
+      rxList.forEach((item) => { byCh[item.channel] = item; });
+      chBox.innerHTML = [0, 1, 2, 3, 4, 5, 6, 7].map((ch) => {
+        const it = byCh[ch] || { count: 0, last_hex: "", active: false };
+        const isLive = Boolean(it.active || it.count > 0);
+        return `
+          <div style="padding:6px 8px;border:1px solid ${isLive ? "#0d9488" : "var(--border,#e2e8f0)"};border-radius:6px;background:${isLive ? "rgba(13,148,136,0.06)" : "#fff"};">
+            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;">
+              <span>${busNames[ch]}</span>
+              <span style="color:${isLive ? "#0d9488" : "#94a3b8"};">${it.count || 0}</span>
+            </div>
+            <div class="mono muted" style="font-size:10.5px;margin-top:2px;">${it.last_hex ? escAttr(it.last_hex) : "IDLE"}</div>
+          </div>
+        `;
+      }).join("");
+    }
+  }
+
+  function renderLruDiagnostic(r, s) {
+    stopLruDiagTimer();
+    stopDmeDiagTimer();
+    const p = el("div", "panel");
+    p.style.maxWidth = "1160px";
+    p.style.margin = "0 auto";
+    p.innerHTML = `
+      <div class="lru-toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:0.85rem;flex-wrap:wrap;">
+        <div>
+          <div class="panel-title" style="margin-bottom:0.2rem;">Avionics LRU Live Diagnostic</div>
+          <p class="muted" style="margin:0;font-size:12.5px;">Automatic ARINC 429 LRU Detection (LRA, DME, VOR, ILS, MMR, ADF, ATC, VHF, HF, VDR) &amp; Live Bus Analyzer</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn btn-sm" id="btn-lru-diag-open" style="display:none;">Open Test Screen →</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-lru-diag-back">&lt; Back to Avionics LRU</button>
+        </div>
+      </div>
+
+      <!-- Hardware Status Bar -->
+      <div class="dme-diag-card" style="margin-bottom:0.85rem;padding:10px 14px;border-left:4px solid #0d9488;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <span class="pill pill-run" id="lru-hw-model" style="margin-right:8px;font-weight:700;">OmniBus II</span>
+            <span style="font-weight:600;font-size:0.88rem;" id="lru-hw-desc">Scanning ARINC 429 RX channels...</span>
+          </div>
+          <span id="lru-hw-port" class="pill" style="background:#0d9488;color:#fff;font-weight:700;">SCANNING</span>
+        </div>
+      </div>
+
+      <!-- Live Auto-Detection Hero Banner -->
+      <div id="lru-diag-banner" class="dme-diag-status-banner status-warn" style="margin-bottom:0.85rem;">
+        <div class="dme-diag-banner-main">
+          <div class="dme-diag-status-icon" id="lru-diag-icon">📡</div>
+          <div>
+            <div class="dme-diag-status-title" id="lru-diag-title">SCANNING ARINC 429 CHANNELS...</div>
+            <div class="dme-diag-status-detail" id="lru-diag-detail">Listening passively across RX-A, RX-B, RX-C, RX-D for connected Avionics LRU...</div>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <span id="lru-diag-badge" class="dme-diag-tag-warn">SCANNING</span>
+        </div>
+      </div>
+
+      <!-- Controls Row + KPI Summary -->
+      <div class="dme-diag-card" style="margin-bottom:0.85rem;padding:10px 14px;">
+        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;">
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;">
+            <div>
+              <label style="font-size:10.5px;font-weight:700;color:#64748b;display:block;margin-bottom:4px;">SCAN SCOPE</label>
+              <div class="btn-group" id="lru-scope-group">
+                ${["ALL", "A", "B", "C", "D"].map((sc) => `
+                  <button type="button" class="btn btn-sm ${lruDiagState.bus === sc ? "" : "btn-ghost"}" data-scope="${sc}">${sc === "ALL" ? "ALL (A–D)" : "CH " + sc}</button>
+                `).join("")}
+              </div>
+            </div>
+            <div>
+              <label style="font-size:10.5px;font-weight:700;color:#64748b;display:block;margin-bottom:4px;">ACTIVE PROBE (OPTIONAL)</label>
+              <div class="btn-group">
+                <button type="button" class="btn btn-sm ${lruDiagState.probe === "none" ? "" : "btn-ghost"}" id="btn-probe-passive">Passive Listen</button>
+                <button type="button" class="btn btn-sm ${lruDiagState.probe === "dme" ? "" : "btn-ghost"}" id="btn-probe-dme">Wake DME (TX 035)</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-probe-stop">Stop TX</button>
+              </div>
+            </div>
+            <div>
+              <label style="font-size:10.5px;font-weight:700;color:#64748b;display:block;margin-bottom:4px;">SIMULATION PRESET</label>
+              <select class="input" id="sel-lru-diag-sim" style="padding:4px 8px;font-size:12.5px;">
+                <option value="auto" ${lruDiagState.simScenario === "auto" ? "selected" : ""}>Auto (Live Bus)</option>
+                <option value="lra" ${lruDiagState.simScenario === "lra" ? "selected" : ""}>Simulate 707 LRA (Radio Alt)</option>
+                <option value="dme" ${lruDiagState.simScenario === "dme" ? "selected" : ""}>Simulate 709 DME (50.0 NM)</option>
+                <option value="vor" ${lruDiagState.simScenario === "vor" ? "selected" : ""}>Simulate 711 VOR (180.0°)</option>
+                <option value="ils" ${lruDiagState.simScenario === "ils" ? "selected" : ""}>Simulate 710 ILS (LOC/GS)</option>
+                <option value="adf" ${lruDiagState.simScenario === "adf" ? "selected" : ""}>Simulate 712 ADF (Bearing)</option>
+                <option value="atc" ${lruDiagState.simScenario === "atc" ? "selected" : ""}>Simulate 718 ATC XPDR</option>
+                <option value="vhf" ${lruDiagState.simScenario === "vhf" ? "selected" : ""}>Simulate 716 VHF Comm</option>
+                <option value="disconnected" ${lruDiagState.simScenario === "disconnected" ? "selected" : ""}>Simulate Disconnected</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;">
+            <div><span class="muted">DETECTED:</span> <strong id="lru-kpi-name">—</strong></div>
+            <div><span class="muted">EQ ID:</span> <strong class="mono" id="lru-kpi-eq">—</strong></div>
+            <div><span class="muted">ACTIVE BUS:</span> <strong class="mono" id="lru-kpi-bus">—</strong></div>
+            <div><span class="muted">TRAFFIC:</span> <strong class="mono" id="lru-kpi-count">0</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main 2-Column Analysis Workbench -->
+      <div style="display:grid;grid-template-columns:1.45fr 1fr;gap:0.85rem;align-items:start;">
+        <!-- Left: Live Received Labels & 32-Bit Dissector -->
+        <div class="dme-diag-card" style="padding:12px;">
+          <div class="dme-diag-card-title" style="margin-bottom:8px;">Live Decoded ARINC 429 Labels (Click Row for 32-Bit Breakdown)</div>
+          <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border,#e2e8f0);border-radius:6px;">
+            <table class="table" style="width:100%;font-size:12px;margin:0;">
+              <thead>
+                <tr>
+                  <th>BUS</th>
+                  <th>LBL</th>
+                  <th>FUNCTION</th>
+                  <th>VALUE</th>
+                  <th>SSM</th>
+                  <th>PAR</th>
+                  <th>HEX (32-BIT)</th>
+                  <th>HITS</th>
+                </tr>
+              </thead>
+              <tbody id="lru-words-tbody">
+                <tr><td colspan="8" class="muted" style="text-align:center;padding:16px;">Scanning...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="lru-word-dissector" style="margin-top:10px;padding:10px;border:1px solid var(--border,#e2e8f0);border-radius:6px;background:#f8fafc;"></div>
+        </div>
+
+        <!-- Right: Ranked LRU Detection + Physical CH 0-7 Monitor -->
+        <div style="display:flex;flex-direction:column;gap:0.85rem;">
+          <div class="dme-diag-card" style="padding:12px;">
+            <div class="dme-diag-card-title" style="margin-bottom:8px;">Auto-Detected LRU Candidates</div>
+            <div id="lru-candidates-list"></div>
+          </div>
+          <div class="dme-diag-card" style="padding:12px;">
+            <div class="dme-diag-card-title" style="margin-bottom:8px;">Physical RX Channel Activity (Ballard CH 0–7)</div>
+            <div id="lru-ch-activity" style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;"></div>
+          </div>
+        </div>
+      </div>
+    `;
+    r.appendChild(p);
+
+    // Event bindings
+    p.querySelector("#btn-lru-diag-back").onclick = () => {
+      stopLruDiagTimer();
+      navTo("avionics_lru");
+    };
+
+    p.querySelector("#lru-scope-group").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-scope]");
+      if (!btn) return;
+      lruDiagState.bus = btn.dataset.scope;
+      p.querySelectorAll("#lru-scope-group [data-scope]").forEach((b) => {
+        b.classList.toggle("btn-ghost", b.dataset.scope !== lruDiagState.bus);
+      });
+      runLruDiagnostic({ post: true });
+    });
+
+    const syncProbeBtns = () => {
+      const bPas = p.querySelector("#btn-probe-passive");
+      const bDme = p.querySelector("#btn-probe-dme");
+      if (bPas) bPas.classList.toggle("btn-ghost", lruDiagState.probe !== "none");
+      if (bDme) bDme.classList.toggle("btn-ghost", lruDiagState.probe !== "dme");
+    };
+
+    p.querySelector("#btn-probe-passive").onclick = () => {
+      lruDiagState.probe = "none";
+      syncProbeBtns();
+      runLruDiagnostic({ post: true });
+    };
+    p.querySelector("#btn-probe-dme").onclick = () => {
+      lruDiagState.probe = "dme";
+      syncProbeBtns();
+      runLruDiagnostic({ post: true });
+    };
+    p.querySelector("#btn-probe-stop").onclick = () => {
+      lruDiagState.probe = "stop";
+      syncProbeBtns();
+      runLruDiagnostic({ post: true }).then(() => {
+        lruDiagState.probe = "none";
+        syncProbeBtns();
+      });
+    };
+
+    p.querySelector("#sel-lru-diag-sim").onchange = (e) => {
+      lruDiagState.simScenario = e.target.value;
+      runLruDiagnostic({ post: true });
+    };
+
+    p.querySelector("#lru-words-tbody").addEventListener("click", (e) => {
+      const tr = e.target.closest("tr[data-wkey]");
+      if (!tr) return;
+      lruDiagState.selectedWordKey = tr.dataset.wkey;
+      if (lruDiagState.lastData) updateLruDiagDom(lruDiagState.lastData);
+    });
+
+    p.querySelector("#lru-candidates-list").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-open-prof]");
+      if (!btn) return;
+      openDetectedLruProfile(btn.dataset.openProf, btn.dataset.openProf);
+    });
+
+    // Initial scan & 600ms live polling
+    runLruDiagnostic({ post: true });
+    lruDiagState.timer = setInterval(() => runLruDiagnostic({ post: false }), 600);
   }
 
   // ====================================================================

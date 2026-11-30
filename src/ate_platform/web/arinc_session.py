@@ -29,6 +29,7 @@ from ate_platform.device.arinc_encode import (
     label_octal_str,
     parse_data19,
     parse_label,
+    put_data19,
     split_pad,
     ssm_name_from_bits,
     dissect_arinc_word,
@@ -59,6 +60,7 @@ from ate_platform.device.label_dict import decode_received, format_display, libr
 from ate_platform.device.vhf900_align import Vhf900AlignManager
 from ate_platform.device.cfds import CfdsProtocolManager, encode_cfds_tx_bundle
 from ate_platform.device.cmc import CmcProtocolManager, encode_cmc_label227, encode_cmc_transmit_words
+from ate_platform.device.lru_detect import detect_connected_lrus
 from ate_platform.paths import REPO_ROOT, force_simulation
 
 try:
@@ -1942,6 +1944,193 @@ class ArincSession:
             "has_parity_error": has_parity_error,
             "wiring_warning": wiring_warning,
             "checklist": checklist,
+            "hardware": self.hardware_info,
+            "channel_activity": self.get_channel_activity(),
+            "timestamp": time.strftime("%H:%M:%S", time.localtime(now)),
+        }
+
+    def _inject_lru_sim_preset(self, preset: str, bus: str, now: float) -> None:
+        """Inject realistic ARINC 429 words for universal LRU auto-detect simulation."""
+        def _mk(label_oct: str, data19: int, ssm: int = 3, sdi: int = 0) -> int:
+            raw = encode_raw_word(label_oct, 0, sdi=sdi, ssm=ssm, odd_parity=True)
+            word = put_data19(raw, data19 & DATA_MASK19)
+            low31 = word & 0x7FFFFFFF
+            if bin(low31).count("1") % 2 == 0:
+                low31 |= 1 << 31
+            return low31 & 0xFFFFFFFF
+
+        p = preset.strip().lower()
+        for b in BUSES:
+            self.clear_rx_hits(b)
+        if p == "disconnected":
+            return
+        if p == "lra":
+            # Collins LRA-900 signature: 164 (BNR Radio Height ~ 250.0 FT), 165 (BCD), 377 (EQ 007), 350 (Maint)
+            self.ingest_rx_word(bus, _mk("164", int(round(250.0 / 0.125)) << 3, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("165", 0x02500, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x007, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("350", 0x00000, ssm=3), ts=now)
+        elif p == "dme":
+            # Collins DME-900 signature: 035 (134.40 MHz echo), 202 (50.0 NM BNR), 201 (50.0 NM BCD), 377 (EQ 009)
+            echo_raw = encode_dme_frequency_035(
+                freq_mhz=134.40, mode="DF1", sdi=0, disp=True, ident=False, nav="VOR", ssm=0, odd_parity=True,
+            )
+            self.ingest_rx_word(bus, echo_raw, ts=now)
+            bnr_counts = int(round(50.0 / 0.0078125))
+            self.ingest_rx_word(bus, _mk("202", (bnr_counts & 0xFFFF) << 2, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("201", 0x05000, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x009, ssm=3), ts=now)
+        elif p == "vor":
+            # ARINC 711 VOR: 222 (180.0 deg Omnibearing), 034 (112.50 MHz), 377 (EQ 011)
+            self.ingest_rx_word(bus, _mk("222", int(round(180.0 / 0.0439453125)) << 5, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("034", 0x12500, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x011, ssm=3), ts=now)
+        elif p == "ils":
+            # ARINC 710 ILS: 173 (LOC Dev), 174 (GS Dev), 033 (110.30 MHz), 377 (EQ 010)
+            self.ingest_rx_word(bus, _mk("173", 0x00400, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("174", 0x00200, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("033", 0x10300, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x010, ssm=3), ts=now)
+        elif p == "adf":
+            # ARINC 712 ADF: 162 (Bearing 90 deg), 032 (350.0 kHz), 377 (EQ 012)
+            self.ingest_rx_word(bus, _mk("162", int(round(90.0 / 0.0439453125)) << 5, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("032", 0x03500, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x012, ssm=3), ts=now)
+        elif p == "atc":
+            # ARINC 718 ATC XPDR: 031 (Squawk 1200), 203 (Altitude 10000 ft), 377 (EQ 018)
+            self.ingest_rx_word(bus, _mk("031", 0x01200, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("203", int(round(10000.0 / 1.0)) << 2, ssm=3), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x018, ssm=3), ts=now)
+        elif p == "vhf":
+            # ARINC 716 VHF Comm: 030 (118.500 MHz), 377 (EQ 016)
+            self.ingest_rx_word(bus, _mk("030", 0x18500, ssm=0), ts=now)
+            self.ingest_rx_word(bus, _mk("377", 0x016, ssm=3), ts=now)
+
+    def lru_live_diagnostic(
+        self,
+        bus: str = "ALL",
+        probe: str = "none",
+        sim_scenario: str = "auto",
+    ) -> dict[str, Any]:
+        """Universal Avionics LRU Live Auto-Detection & ARINC 429 Bus Analyzer.
+
+        Passively monitors all RX channels (A..D) with filters open so any
+        connected LRU (LRA, DME, VOR, ILS, MMR, ADF, ATC, VHF, HF, VDR, or
+        CFDS/CMC peer) is identified automatically by Label 377 Equipment ID
+        and ARINC 429 signature labels. Optionally arms a DME Label 035 wake-up
+        probe when requested.
+        """
+        scope = str(bus or "ALL").strip().upper()
+        if scope not in (*BUSES, "ALL"):
+            scope = "ALL"
+        scan_buses = list(BUSES) if scope == "ALL" else [scope]
+        probe_mode = str(probe or "none").strip().lower()
+        probe_bus = "A" if scope == "ALL" else scope
+        now = time.time()
+        timeout_s = 3.0
+
+        # Ensure RX channels are open and unblocked by stale profile filters
+        with self._lock:
+            for b in scan_buses:
+                self.rx[b].filter_labels = []
+                self.rx[b].filter_sdi = None
+                self.rx[b].enabled = True
+                self.channel[b].rx_enable = True
+
+        # Optional active stimulus probe (e.g., wake up quiet DME-900 with Label 035)
+        if probe_mode == "dme":
+            self.set_bit_rate(high_speed=False, buses=[probe_bus])
+            self.configure_dme_slot(
+                0,
+                bus=probe_bus,
+                freq_mhz=134.40,
+                mode="DF1",
+                nav="VOR",
+                disp=True,
+                ident=False,
+                sdi=0,
+                ssm="NML",
+                pad="0100001",
+                parity="ODD",
+                rate_ms=100,
+                enabled=True,
+            )
+            with self._lock:
+                self.rx[probe_bus].filter_labels = []
+        elif probe_mode == "stop":
+            self.clear_tx_slot(probe_bus, 0)
+
+        if not self._running:
+            self.start()
+
+        is_real = HAS_BTIDRIVER and not self._sim_override
+        scenario = str(sim_scenario or "auto").strip().lower()
+        if not is_real and scenario not in ("", "auto"):
+            self._inject_lru_sim_preset(scenario, probe_bus, now)
+
+        # Collect fresh received words across all scanned buses
+        observed_words: list[dict[str, Any]] = []
+        total_rx_hits = 0
+        active_buses: list[str] = []
+        has_parity_error = False
+
+        with self._lock:
+            for b in scan_buses:
+                rv = self.rx.get(b)
+                if not rv:
+                    continue
+                total_rx_hits += int(rv.hits or 0)
+                bus_has_fresh = False
+                for lbl, hit in sorted(rv.by_label.items()):
+                    if not hit or not hit.ts:
+                        continue
+                    age_s = round(max(0.0, now - hit.ts), 2)
+                    if age_s > timeout_s:
+                        continue
+                    bus_has_fresh = True
+                    dis = dissect_arinc_word(hit.raw)
+                    if not dis["parity_odd"]:
+                        has_parity_error = True
+                    observed_words.append({
+                        "bus": b,
+                        "label": lbl,
+                        "funct": hit.funct or dis.get("label_octal", lbl),
+                        "data_text": hit.data_text,
+                        "ssm": hit.ssm,
+                        "parity": hit.parity,
+                        "parity_odd": dis["parity_odd"],
+                        "raw": hit.raw,
+                        "hex": dis["hex"],
+                        "binary": dis["formatted_bin"],
+                        "bit32_parity": dis["bin_p"],
+                        "bits31_30_ssm": dis["bin_ssm"],
+                        "bits29_11_data": dis["bin_data"],
+                        "bits10_9_sdi": dis["bin_sdi"],
+                        "bits8_1_label": dis["bin_label"],
+                        "rate_ms": hit.period_ms,
+                        "hits": rv.label_hits.get(lbl, 1),
+                        "age_s": age_s,
+                    })
+                if bus_has_fresh:
+                    active_buses.append(b)
+
+        detection = detect_connected_lrus(observed_words)
+        return {
+            "status": detection["status"],
+            "status_code": detection["status_code"],
+            "status_level": detection["status_level"],
+            "detail": detection["detail"],
+            "detected": detection["detected"],
+            "eq_id_377": detection["eq_id_377"],
+            "candidates": detection["candidates"],
+            "observed_words": observed_words,
+            "total_rx_hits": total_rx_hits,
+            "active_buses": active_buses,
+            "bus_scope": scope,
+            "probe": probe_mode,
+            "has_parity_error": has_parity_error,
+            "is_real_hardware": is_real,
+            "simulation": not is_real,
             "hardware": self.hardware_info,
             "channel_activity": self.get_channel_activity(),
             "timestamp": time.strftime("%H:%M:%S", time.localtime(now)),

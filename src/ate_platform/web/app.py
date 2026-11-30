@@ -221,6 +221,12 @@ class ArincDmeHandshakeBody(BaseModel):
     sim_scenario: str = Field(default="auto", max_length=32)
 
 
+class ArincLruDiagnosticBody(BaseModel):
+    bus: str = Field(default="ALL", max_length=4)
+    probe: str = Field(default="none", max_length=16)
+    sim_scenario: str = Field(default="auto", max_length=32)
+
+
 class ArincMmrMenuBody(BaseModel):
     menu: str = Field(min_length=1, max_length=8)
 
@@ -882,6 +888,33 @@ def create_app(
                 bus=bus,
                 arm_stimulus=False,
                 sim_scenario=sim_scenario,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/arinc/lru/diagnostic")
+    def api_arinc_lru_diagnostic_get(
+        bus: str = "ALL",
+        probe: str = "none",
+        sim_scenario: str = "auto",
+        _sid: str = Depends(require_session),
+    ):
+        try:
+            return get_arinc().lru_live_diagnostic(
+                bus=bus,
+                probe=probe,
+                sim_scenario=sim_scenario,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/arinc/lru/diagnostic")
+    def api_arinc_lru_diagnostic_post(body: ArincLruDiagnosticBody, _sid: str = Depends(require_session)):
+        try:
+            return get_arinc().lru_live_diagnostic(
+                bus=body.bus,
+                probe=body.probe,
+                sim_scenario=body.sim_scenario,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
