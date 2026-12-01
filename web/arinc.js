@@ -10711,19 +10711,23 @@ async function ensureProfiles(force) {
     // 7. Physical 8-Channel RX Activity (CH 0..7)
     const chBox = document.getElementById("lru-ch-activity");
     if (chBox) {
-      const act = data.channel_activity || {};
-      const rxList = act.rx || [];
+      const act = data.channel_activity || [];
+      const rxList = Array.isArray(act) ? act.filter((x) => String(x.type || "RX").toUpperCase() === "RX") : (act.rx || []);
       const busNames = { 0: "CH 0 (RX-A)", 1: "CH 1 (AUX)", 2: "CH 2 (RX-B)", 3: "CH 3 (AUX)", 4: "CH 4 (RX-C)", 5: "CH 5 (AUX)", 6: "CH 6 (RX-D)", 7: "CH 7 (AUX)" };
       const byCh = {};
-      rxList.forEach((item) => { byCh[item.channel] = item; });
+      rxList.forEach((item) => {
+        const idx = item.phys != null ? item.phys : item.channel;
+        if (idx != null) byCh[idx] = item;
+      });
       chBox.innerHTML = [0, 1, 2, 3, 4, 5, 6, 7].map((ch) => {
-        const it = byCh[ch] || { count: 0, last_hex: "", active: false };
-        const isLive = Boolean(it.active || it.count > 0);
+        const it = byCh[ch] || { count: 0, hits: 0, last_hex: "", active: false };
+        const cnt = it.hits != null ? it.hits : (it.count || 0);
+        const isLive = Boolean(it.active || cnt > 0);
         return `
           <div style="padding:6px 8px;border:1px solid ${isLive ? "#0d9488" : "var(--border,#e2e8f0)"};border-radius:6px;background:${isLive ? "rgba(13,148,136,0.06)" : "#fff"};">
             <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;">
               <span>${busNames[ch]}</span>
-              <span style="color:${isLive ? "#0d9488" : "#94a3b8"};">${it.count || 0}</span>
+              <span style="color:${isLive ? "#0d9488" : "#94a3b8"};">${cnt}</span>
             </div>
             <div class="mono muted" style="font-size:10.5px;margin-top:2px;">${it.last_hex ? escAttr(it.last_hex) : "IDLE"}</div>
           </div>
