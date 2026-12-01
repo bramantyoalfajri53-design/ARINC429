@@ -2137,8 +2137,15 @@ class ArincSession:
 
         is_real = HAS_BTIDRIVER and not self._sim_override
         scenario = str(sim_scenario or "auto").strip().lower()
-        if not is_real and scenario not in ("", "auto"):
+        sim_preset_active = scenario not in ("", "auto")
+        if sim_preset_active:
             self._inject_lru_sim_preset(scenario, probe_bus, now)
+            self._lru_diag_last_preset = scenario
+        elif getattr(self, "_lru_diag_last_preset", None):
+            # Cleanly flush previously injected simulation preset words when returning to Auto (Live Bus)
+            for b in BUSES:
+                self.clear_rx_hits(b)
+            self._lru_diag_last_preset = None
 
         # Collect fresh received words across all scanned buses
         observed_words: list[dict[str, Any]] = []
@@ -2202,7 +2209,8 @@ class ArincSession:
             "probe": probe_mode,
             "has_parity_error": has_parity_error,
             "is_real_hardware": is_real,
-            "simulation": not is_real,
+            "simulation": (not is_real) or sim_preset_active,
+            "sim_preset": scenario if sim_preset_active else "auto",
             "hardware": self.hardware_info,
             "channel_activity": self.get_channel_activity(),
             "timestamp": time.strftime("%H:%M:%S", time.localtime(now)),

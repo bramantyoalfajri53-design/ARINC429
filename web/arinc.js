@@ -3818,6 +3818,15 @@ function renderCmcSlide6Channels(container, r, s) {
     }
   }
 
+  async function popScreen() {
+    try {
+      const res = await api("/api/arinc/screen/pop", { method: "POST" });
+      if (res) render(res);
+    } catch (e) {
+      await goModeSelect();
+    }
+  }
+
   function renderTopbar(s) {
     const rp = $("run-pill");
     rp.textContent = s.running ? "RUNNING" : "STOPPED";
@@ -10663,7 +10672,13 @@ async function ensureProfiles(force) {
     const hwPort = document.getElementById("lru-hw-port");
     if (hwModel && hwDesc && hwPort) {
       const hw = data.hardware || {};
-      if (data.is_real_hardware) {
+      const activePreset = data.sim_preset && data.sim_preset !== "auto" ? String(data.sim_preset).toUpperCase() : "";
+      if (activePreset) {
+        hwModel.textContent = `SIM PRESET: ${activePreset}`;
+        hwDesc.textContent = `Injecting simulated ${activePreset} ARINC 429 burst · Switch back to "Auto (Live Bus)" for live hardware RX`;
+        hwPort.textContent = "SIM PRESET";
+        hwPort.style.background = "#0284c7";
+      } else if (data.is_real_hardware) {
         hwModel.textContent = hw.model || "Ballard OmniBus II";
         hwDesc.textContent = `Core ${hw.active_core ?? 0} · ${hw.active_port || "P1 Upper"} · Live Hardware RX Scan (${data.bus_scope})`;
         hwPort.textContent = hw.active_port || "PORT P1 (UPPER)";
