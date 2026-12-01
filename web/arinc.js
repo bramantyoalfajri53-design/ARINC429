@@ -7728,7 +7728,7 @@ async function ensureProfiles(force) {
   function dmeChannelToFreq(ch, xy) {
     ch = parseInt(ch, 10) || 1;
     xy = String(xy || "X").toUpperCase();
-    if (17 <= ch && ch <= 56) {
+    if (17 <= ch && ch <= 59) {
       const base = xy === "Y" ? 108.05 : 108.00;
       return Number((base + (ch - 17) * 0.1).toFixed(2));
     } else if (70 <= ch && ch <= 126) {
@@ -7737,9 +7737,9 @@ async function ensureProfiles(force) {
     } else if (1 <= ch && ch <= 16) {
       const base = xy === "Y" ? 134.45 : 134.40;
       return Number((base + (ch - 1) * 0.1).toFixed(2));
-    } else if (57 <= ch && ch <= 69) {
+    } else if (60 <= ch && ch <= 69) {
       const base = xy === "Y" ? 133.35 : 133.30;
-      return Number((base + (ch - 57) * 0.1).toFixed(2));
+      return Number((base + (ch - 60) * 0.1).toFixed(2));
     }
     return 108.00;
   }
@@ -7748,7 +7748,7 @@ async function ensureProfiles(force) {
     freq = Number(parseFloat(freq).toFixed(2));
     const isY = Math.round((freq * 100)) % 10 === 5;
     const xy = isY ? "Y" : "X";
-    if (freq >= 108.00 && freq <= 111.95) {
+    if (freq >= 108.00 && freq <= 112.25) {
       const base = isY ? 108.05 : 108.00;
       const ch = Math.round((freq - base) / 0.1) + 17;
       return { ch, xy };
@@ -7763,9 +7763,9 @@ async function ensureProfiles(force) {
       const ch = Math.round((freq - base) / 0.1) + 1;
       return { ch, xy };
     }
-    if (freq >= 133.30 && freq <= 134.35) {
+    if (freq >= 133.30 && freq <= 134.25) {
       const base = isY ? 133.35 : 133.30;
-      const ch = Math.round((freq - base) / 0.1) + 57;
+      const ch = Math.round((freq - base) / 0.1) + 60;
       return { ch, xy };
     }
     return { ch: 1, xy: "X" };
@@ -8075,7 +8075,7 @@ async function ensureProfiles(force) {
     const defaultLines = [
       { mode: "DF1", ch: 1,   xy: "X", sdi: 0, disp: "ON",  ident: "ON",  nav: "VOR", freq: 134.40, echo: "NONE" },
       { mode: "DF2", ch: 34,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 109.75, echo: "NONE" },
-      { mode: "DF3", ch: 64,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 112.70, echo: "NONE" },
+      { mode: "DF3", ch: 64,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 133.70, echo: "NONE" },
       { mode: "DF4", ch: 93,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 114.65, echo: "NONE" },
       { mode: "DF5", ch: 126, xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 117.90, echo: "NONE" },
       { mode: "SCAN", ch: 1,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 108.00, echo: "NONE" },
@@ -9385,7 +9385,7 @@ async function ensureProfiles(force) {
     const defaultLines = [
       { mode: "DF1", ch: 1,   xy: "X", sdi: 0, disp: "ON",  ident: "ON",  nav: "VOR", freq: 134.40, echo: "NONE" },
       { mode: "DF2", ch: 34,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 109.75, echo: "NONE" },
-      { mode: "DF3", ch: 64,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 112.70, echo: "NONE" },
+      { mode: "DF3", ch: 64,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 133.70, echo: "NONE" },
       { mode: "DF4", ch: 93,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 114.65, echo: "NONE" },
       { mode: "DF5", ch: 126, xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 117.90, echo: "NONE" },
       { mode: "SCAN", ch: 1,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 108.00, echo: "NONE" },
