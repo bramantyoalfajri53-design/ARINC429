@@ -85,7 +85,7 @@ STALE_S = 2.5
 RX_AUTO = "auto"
 _WORD_BITS = 32
 _GAP_MAX = 65535
-DME_MULTI_FREQS = (134.40, 109.75, 133.70, 114.65, 117.90, 108.00)
+DME_MULTI_FREQS = (134.40, 109.75, 112.70, 114.65, 117.90, 108.00)
 DME_MULTI_MODES = ("DF1", "DF2", "DF3", "DF4", "DF5", "SCAN")
 MMR_BG_LABELS = ("040", "041", "042", "125", "203", "210", "260", "320")
 
@@ -226,6 +226,8 @@ class RxView:
     label_hits: dict[str, int] = field(default_factory=dict)
     traps: list[RxTrap] = field(default_factory=list)
     page: int = 0
+    dme_by_mode: dict[str, dict[str, Any]] = field(default_factory=dict)
+    last_dme_mode: str = ""
 
 
 def _new_slots() -> list[TxSlot]:
@@ -1014,6 +1016,51 @@ class ArincSession:
             for t in v.traps:
                 if t.label_octal == hit.label_octal and (t.sdi is None or t.sdi == hit.sdi):
                     t.triggered = True
+            # Track per-DF-mode (DF1..DF5, SCAN) DME Multi-Channel responses so all 5 rows stay live simultaneously
+            if hit.label_octal == "035":
+                try:
+                    d035 = decode_dme_frequency_035(hit.raw)
+                    dm = str(d035.get("mode") or "").upper()
+                    if dm in ("DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "STBY"):
+                        v.dme_by_mode.setdefault(dm, {})["035"] = {
+                            "freq_mhz": d035.get("freq_mhz"),
+                            "mode": dm,
+                            "sdi": hit.sdi,
+                            "ssm": hit.ssm,
+                            "disp": bool(d035.get("disp")),
+                            "ident": bool(d035.get("ident")),
+                            "raw": f"0x{hit.raw:08X}",
+                            "ts": now,
+                        }
+                        v.last_dme_mode = dm
+                except Exception:
+                    pass
+            elif hit.label_octal == "202":
+                tm = v.last_dme_mode or "DF1"
+                v.dme_by_mode.setdefault(tm, {})["202"] = {
+                    "eng_value": hit.eng_value,
+                    "ssm": hit.ssm,
+                    "mem": hit.mem or ("ON" if ((hit.raw >> 10) & 1) else "OFF"),
+                    "bf": hit.bf or ("F" if ((hit.raw >> 11) & 1) else "B"),
+                    "raw": f"0x{hit.raw:08X}",
+                    "ts": now,
+                }
+            elif hit.label_octal == "201":
+                tm = v.last_dme_mode or "DF1"
+                v.dme_by_mode.setdefault(tm, {})["201"] = {
+                    "eng_value": hit.eng_value,
+                    "ssm": hit.ssm,
+                    "raw": f"0x{hit.raw:08X}",
+                    "ts": now,
+                }
+            elif hit.label_octal in ("246", "247"):
+                tm = v.last_dme_mode or "DF1"
+                v.dme_by_mode.setdefault(tm, {})[hit.label_octal] = {
+                    "data_text": hit.data_text,
+                    "ssm": hit.ssm,
+                    "raw": f"0x{hit.raw:08X}",
+                    "ts": now,
+                }
         if hasattr(self, "cfds") and (self.cfds.active or self.app_mode == "cfds"):
             try:
                 self.cfds.ingest_rx_word(hit.raw, hit.label_octal)
@@ -1384,7 +1431,15 @@ class ArincSession:
                 if mode == "multi":
                     for i, (freq, dm) in enumerate(zip(DME_MULTI_FREQS, DME_MULTI_MODES)):
                         self._fill_slot_from_spec(
-                            bus, i, spec, {"value": freq, "mode": dm, "nav": "VOR", "sdi": 0, "ssm": "NML"},
+                            bus, i, spec, {
+                                "value": freq,
+                                "mode": dm,
+                                "nav": "VOR",
+                                "disp": (i == 0),
+                                "ident": (i == 0),
+                                "sdi": 0,
+                                "ssm": "NML",
+                            },
                         )
                         self.tx[bus][i].rate_ms = 100
                 else:
@@ -2955,6 +3010,15 @@ class ArincSession:
                     "page": v.page,
                     "auto": auto,
                     "labels": labels_out,
+                    "dme_by_mode": {
+                        dm_key: {
+                            lbl_k: {k: val for k, val in rec_v.items() if k != "ts"}
+                            for lbl_k, rec_v in dm_dict.items()
+                            if (now - float(rec_v.get("ts") or 0)) <= 3.5
+                        }
+                        for dm_key, dm_dict in v.dme_by_mode.items()
+                        if any((now - float(rec_v.get("ts") or 0)) <= 3.5 for rec_v in dm_dict.values())
+                    },
                     "groups": [],
                     "traps": [
                         {"label": t.label_octal, "sdi": t.sdi, "triggered": t.triggered}

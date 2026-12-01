@@ -7983,6 +7983,83 @@ async function ensureProfiles(force) {
     if (identHalf) identHalf.classList.toggle("active", rxDispMode === "IDENT");
   }
 
+  function resolveDmeMultiRowTelemetry(r, i, curLine, dmeByMode, fallbackRx, rxDispMode) {
+    const isCur = (i === curLine);
+    const mData = (dmeByMode && r.mode && dmeByMode[r.mode]) || null;
+    const m035 = (mData && mData["035"]) || null;
+    const m202 = (mData && mData["202"]) || null;
+    const m201 = (mData && mData["201"]) || null;
+    const m246 = (mData && mData["246"]) || null;
+
+    // 1. ECHO (per-DF-mode DF1..DF5, falls back to latest 035 on active row)
+    let echoVal = r.mode === "SCAN" ? "" : "NONE";
+    if (r.mode !== "SCAN") {
+      const rx035 = m035 || (isCur ? fallbackRx.rx035 : null);
+      if (rx035) {
+        const rxF = rx035.freq_mhz != null
+          ? Number(rx035.freq_mhz)
+          : (rx035.eng_value != null ? Number(rx035.eng_value) : null);
+        if (rxF != null && !isNaN(rxF) && Math.abs(rxF - r.freq) < 0.05) {
+          echoVal = "OK";
+        } else {
+          echoVal = "ERR";
+        }
+      }
+    }
+
+    // 2. BNR DIST / MEM / B/F (exact JcAIR display: "0.01" when NML, "NCD" when NCD, "OFF", "F")
+    const r202 = m202 || (isCur ? fallbackRx.rx202 : null);
+    let bnrVal = r.mode === "SCAN" ? "" : "--.-";
+    let memVal = r.mode === "SCAN" ? "" : "--";
+    let bfVal = r.mode === "SCAN" ? "" : "--";
+    let hasBnr = false;
+    if (r.mode !== "SCAN" && r202) {
+      const ssm = String(r202.ssm || "").toUpperCase();
+      if (ssm === "NCD" || ssm === "FT" || ssm === "FAIL") {
+        bnrVal = ssm;
+        hasBnr = true;
+      } else if (r202.eng_value != null && !isNaN(Number(r202.eng_value))) {
+        bnrVal = Number(r202.eng_value).toFixed(2);
+        hasBnr = true;
+      }
+      memVal = r202.mem || "--";
+      bfVal = r202.bf || "--";
+      if ((memVal === "--" || bfVal === "--") && r202.raw) {
+        const rn = parseInt(r202.raw, 16) || Number(r202.raw);
+        if (!isNaN(rn)) {
+          if (memVal === "--") memVal = ((rn >>> 10) & 1) ? "ON" : "OFF";
+          if (bfVal === "--") bfVal = ((rn >>> 11) & 1) ? "F" : "B";
+        }
+      }
+    }
+
+    // 3. BCDDIST / IDENT
+    let bcdVal = "";
+    let hasBcd = false;
+    if (r.mode !== "SCAN") {
+      if (rxDispMode === "BCD") {
+        const r201 = m201 || (i === 0 ? fallbackRx.rx201 : null);
+        if (r201 && r201.eng_value != null && r.disp !== "OFF") {
+          const ssm201 = String(r201.ssm || "").toUpperCase();
+          bcdVal = (ssm201 === "NCD" || ssm201 === "FT" || ssm201 === "FAIL")
+            ? ssm201
+            : Number(r201.eng_value).toFixed(2);
+          hasBcd = true;
+        } else if (isCur && r.disp !== "OFF") {
+          bcdVal = "----";
+        }
+      } else {
+        const r246 = m246 || (i === 0 ? fallbackRx.rx246 : null);
+        if (r246 && r246.data_text) {
+          bcdVal = r246.data_text;
+          hasBcd = true;
+        }
+      }
+    }
+
+    return { echoVal, bnrVal, memVal, bfVal, bcdVal, hasBnr, hasBcd };
+  }
+
   function patchDmeMultiRx(s) {
     if (!s) return;
     const curLine = dmeMultiState.selectedLine || 0;
@@ -7994,14 +8071,14 @@ async function ensureProfiles(force) {
     const pill = document.querySelector(".dynapro-dme-crt .pill-run, .lru-toolbar .pill-run");
     if (pill) pill.innerHTML = `BUS TX-${txCh} &bull; RX-${rxCh}`;
 
-    // 2. Lines data
+    // 2. Lines data (matching JcAIR T1200B Multi Mode: 1X, 34Y, 64X, 93Y, 126X, SCAN)
     const defaultLines = [
       { mode: "DF1", ch: 1,   xy: "X", sdi: 0, disp: "ON",  ident: "ON",  nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF2", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF3", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF4", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF5", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "SCAN", ch: 1,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
+      { mode: "DF2", ch: 34,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 109.75, echo: "NONE" },
+      { mode: "DF3", ch: 64,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 112.70, echo: "NONE" },
+      { mode: "DF4", ch: 93,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 114.65, echo: "NONE" },
+      { mode: "DF5", ch: 126, xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 117.90, echo: "NONE" },
+      { mode: "SCAN", ch: 1,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 108.00, echo: "NONE" },
     ];
 
     if (!dmeMultiState.lines) dmeMultiState.lines = defaultLines.map((x) => ({ ...x }));
@@ -8012,7 +8089,7 @@ async function ensureProfiles(force) {
       if (!txSlot || !txSlot.enabled) return stateRow;
       const f = (txSlot.eng_value != null && Number.isFinite(Number(txSlot.eng_value))) ? Number(txSlot.eng_value) : stateRow.freq;
       const chInfo = dmeFreqToChannel(f);
-      let pStr = "0100001";
+      let pStr = i === 0 ? "1100001" : "0000001";
       if (txSlot.pads && txSlot.pads !== "-") pStr = txSlot.pads.padStart(7, "0");
       return {
         mode: stateRow.mode,
@@ -8028,37 +8105,19 @@ async function ensureProfiles(force) {
     });
 
     const activeRow = lines[curLine] || lines[0];
-    const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
-    const curRx035 = rxLabs.find((l) => l.label === "035") || null;
-    const curRx201 = rxLabs.find((l) => l.label === "201") || null;
-    const curRx202 = rxLabs.find((l) => l.label === "202") || null;
-    const curRx246 = rxLabs.find((l) => l.label === "246") || null;
+    const rxBusObj = (s.rx && s.rx[rxCh]) || {};
+    const rxLabs = rxBusObj.labels || [];
+    const dmeByMode = rxBusObj.dme_by_mode || {};
+    const fallbackRx = {
+      rx035: rxLabs.find((l) => l.label === "035") || null,
+      rx201: rxLabs.find((l) => l.label === "201") || null,
+      rx202: rxLabs.find((l) => l.label === "202") || null,
+      rx246: rxLabs.find((l) => l.label === "246") || null,
+    };
 
-    const bnrDist = curRx202 && curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(1) : "--.-";
-    let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
-    let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
-    if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
-      const rn = parseInt(curRx202.raw, 16) || Number(curRx202.raw);
-      if (!isNaN(rn)) {
-        if (memVal === "--") memVal = ((rn >> 10) & 1) ? "ON" : "OFF";
-        if (bfVal === "--") bfVal = ((rn >> 11) & 1) ? "F" : "B";
-      }
-    }
+    let activeBnrText = "--.-";
 
-    let bcdIdent = "----";
-    if (rxDispMode === "BCD") {
-      if (curRx201 && curRx201.eng_value != null) {
-        bcdIdent = Number(curRx201.eng_value).toFixed(1);
-      } else if (activeRow.disp === "OFF") {
-        bcdIdent = "DISP OFF";
-      } else {
-        bcdIdent = "No BCD";
-      }
-    } else {
-      bcdIdent = curRx246 ? (curRx246.data_text || "PRES") : "----";
-    }
-
-    // 3. Update table rows
+    // 3. Update ALL 6 table rows (DF1..DF5 + SCAN) live from per-mode DME telemetry
     for (let i = 0; i < 6; i++) {
       const r = lines[i];
       const isCur = (i === curLine);
@@ -8067,21 +8126,14 @@ async function ensureProfiles(force) {
         tr.className = isCur ? "active-line" : "";
       }
 
-      // ECHO check
-      let echoVal = r.mode === "SCAN" ? "" : (r.echo || "NONE");
-      if (isCur && curRx035 && r.mode !== "SCAN") {
-        const rxF = curRx035.eng_value != null ? Number(curRx035.eng_value) : null;
-        if (rxF != null && Math.abs(rxF - r.freq) < 0.05) {
-          echoVal = "OK";
-        } else {
-          echoVal = "ERR";
-        }
-      }
+      const tel = resolveDmeMultiRowTelemetry(r, i, curLine, dmeByMode, fallbackRx, rxDispMode);
+      if (isCur) activeBnrText = tel.bnrVal || "--.-";
+
       const echoEl = document.getElementById(`m-cell-echo-${i}`);
       if (echoEl) {
-        echoEl.textContent = echoVal;
-        echoEl.style.color = echoVal === "OK" ? "#16a34a" : (echoVal === "ERR" ? "#dc2626" : "");
-        echoEl.style.fontWeight = (echoVal === "OK" || echoVal === "ERR") ? "700" : "";
+        echoEl.textContent = tel.echoVal;
+        echoEl.style.color = tel.echoVal === "OK" ? "#16a34a" : (tel.echoVal === "ERR" ? "#dc2626" : "");
+        echoEl.style.fontWeight = (tel.echoVal === "OK" || tel.echoVal === "ERR") ? "700" : "";
       }
 
       const modeEl = document.getElementById(`m-cell-mode-${i}`);
@@ -8104,29 +8156,29 @@ async function ensureProfiles(force) {
 
       const bnrEl = document.getElementById(`m-cell-bnr-${i}`);
       if (bnrEl) {
-        bnrEl.textContent = isCur ? (r.disp === "OFF" ? "--.-" : bnrDist) : "--.-";
-        bnrEl.className = `dme-cell-readonly dynapro-cell-readonly ${isCur && curRx202 && r.disp !== "OFF" ? "has-data" : ""}`;
+        bnrEl.textContent = tel.bnrVal;
+        bnrEl.className = `dme-cell-readonly dynapro-cell-readonly ${tel.hasBnr ? "has-data" : ""}`;
       }
 
       const memEl = document.getElementById(`m-cell-mem-${i}`);
       if (memEl) {
-        memEl.textContent = isCur ? memVal : "--";
-        memEl.className = `dme-cell-readonly dynapro-cell-readonly ${isCur && curRx202 && memVal !== "--" ? "has-data" : ""}`;
+        memEl.textContent = tel.memVal;
+        memEl.className = `dme-cell-readonly dynapro-cell-readonly ${tel.hasBnr && tel.memVal !== "--" ? "has-data" : ""}`;
       }
 
       const bfEl = document.getElementById(`m-cell-bf-${i}`);
       if (bfEl) {
-        bfEl.textContent = isCur ? bfVal : "--";
-        bfEl.className = `dme-cell-readonly dynapro-cell-readonly ${isCur && curRx202 && bfVal !== "--" ? "has-data" : ""}`;
+        bfEl.textContent = tel.bfVal;
+        bfEl.className = `dme-cell-readonly dynapro-cell-readonly ${tel.hasBnr && tel.bfVal !== "--" ? "has-data" : ""}`;
       }
 
       const deltaEl = document.getElementById(`m-cell-delta-${i}`);
-      if (deltaEl) deltaEl.textContent = "--";
+      if (deltaEl) deltaEl.textContent = r.mode === "SCAN" ? "" : (isCur ? "--.-" : "");
 
       const bcdEl = document.getElementById(`m-cell-bcd-${i}`);
       if (bcdEl) {
-        bcdEl.textContent = isCur ? bcdIdent : "----";
-        bcdEl.className = `dme-cell-readonly dynapro-cell-readonly ${isCur && ((rxDispMode === "BCD" && curRx201) || (rxDispMode === "IDENT" && curRx246)) ? "has-data" : ""}`;
+        bcdEl.textContent = tel.bcdVal;
+        bcdEl.className = `dme-cell-readonly dynapro-cell-readonly ${tel.hasBcd ? "has-data" : ""}`;
       }
     }
 
@@ -8140,7 +8192,7 @@ async function ensureProfiles(force) {
     const stChan = document.getElementById("m-status-chan");
     if (stChan) stChan.innerHTML = `CHANNEL: <strong>${activeRow.mode === "SCAN" ? "SCAN" : `${activeRow.ch} ${activeRow.xy}`}</strong>`;
     const stDist = document.getElementById("m-status-dist");
-    if (stDist) stDist.innerHTML = `DISTANCE: <strong style="color:var(--accent);">${activeRow.disp === "OFF" ? "--.-" : bnrDist} NM</strong>`;
+    if (stDist) stDist.innerHTML = `DISTANCE: <strong style="color:var(--accent);">${activeBnrText} NM</strong>`;
 
     // 6. Bottom softkeys
     const xHalf = document.getElementById("m-sk-x-half");
@@ -9332,11 +9384,11 @@ async function ensureProfiles(force) {
 
     const defaultLines = [
       { mode: "DF1", ch: 1,   xy: "X", sdi: 0, disp: "ON",  ident: "ON",  nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF2", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF3", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF4", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "DF5", ch: 1,   xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
-      { mode: "SCAN", ch: 1,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 134.40, echo: "NONE" },
+      { mode: "DF2", ch: 34,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 109.75, echo: "NONE" },
+      { mode: "DF3", ch: 64,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 112.70, echo: "NONE" },
+      { mode: "DF4", ch: 93,  xy: "Y", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 114.65, echo: "NONE" },
+      { mode: "DF5", ch: 126, xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 117.90, echo: "NONE" },
+      { mode: "SCAN", ch: 1,  xy: "X", sdi: 0, disp: "OFF", ident: "OFF", nav: "VOR", freq: 108.00, echo: "NONE" },
     ];
 
     if (!dmeMultiState.lines) dmeMultiState.lines = defaultLines.map((x) => ({ ...x }));
@@ -9364,34 +9416,16 @@ async function ensureProfiles(force) {
 
     const activeRow = lines[curLine] || lines[0];
 
-    const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
-    const curRx035 = rxLabs.find((l) => l.label === "035") || null;
-    const curRx201 = rxLabs.find((l) => l.label === "201") || null;
-    const curRx202 = rxLabs.find((l) => l.label === "202") || null;
-    const curRx246 = rxLabs.find((l) => l.label === "246") || null;
-    const bnrDist = curRx202 && curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(1) : "--.-";
-    let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
-    let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
-    if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
-      const rn = parseInt(curRx202.raw, 16) || Number(curRx202.raw);
-      if (!isNaN(rn)) {
-        if (memVal === "--") memVal = ((rn >> 10) & 1) ? "ON" : "OFF";
-        if (bfVal === "--") bfVal = ((rn >> 11) & 1) ? "F" : "B";
-      }
-    }
-
-    let bcdIdent = "----";
-    if (rxDispMode === "BCD") {
-      if (curRx201 && curRx201.eng_value != null) {
-        bcdIdent = Number(curRx201.eng_value).toFixed(1);
-      } else if (activeRow.disp === "OFF") {
-        bcdIdent = "DISP OFF";
-      } else {
-        bcdIdent = "No BCD";
-      }
-    } else {
-      bcdIdent = curRx246 ? (curRx246.data_text || "PRES") : "----";
-    }
+    const rxBusObj = (s.rx && s.rx[rxCh]) || {};
+    const rxLabs = rxBusObj.labels || [];
+    const dmeByMode = rxBusObj.dme_by_mode || {};
+    const fallbackRx = {
+      rx035: rxLabs.find((l) => l.label === "035") || null,
+      rx201: rxLabs.find((l) => l.label === "201") || null,
+      rx202: rxLabs.find((l) => l.label === "202") || null,
+      rx246: rxLabs.find((l) => l.label === "246") || null,
+    };
+    const activeTel = resolveDmeMultiRowTelemetry(activeRow, curLine, curLine, dmeByMode, fallbackRx, rxDispMode);
 
     const p = el("div", "panel");
     p.innerHTML = `
@@ -9441,27 +9475,22 @@ async function ensureProfiles(force) {
             </thead>
             <tbody>
               ${lines.map((rRow, i) => {
-                let echoStr = rRow.mode === "SCAN" ? "" : (rRow.echo || "NONE");
-                if (i === curLine && curRx035 && rRow.mode !== "SCAN") {
-                  const rxF = curRx035.eng_value != null ? Number(curRx035.eng_value) : null;
-                  if (rxF != null && Math.abs(rxF - rRow.freq) < 0.05) echoStr = "OK";
-                  else echoStr = "ERR";
-                }
-                const echoColorStyle = echoStr === "OK" ? "color:#16a34a; font-weight:700;" : (echoStr === "ERR" ? "color:#dc2626; font-weight:700;" : "");
+                const tel = resolveDmeMultiRowTelemetry(rRow, i, curLine, dmeByMode, fallbackRx, rxDispMode);
+                const echoColorStyle = tel.echoVal === "OK" ? "color:#16a34a; font-weight:700;" : (tel.echoVal === "ERR" ? "color:#dc2626; font-weight:700;" : "");
                 return `
                 <tr data-line="${i}" class="${i === curLine ? "active-line" : ""}" style="cursor:pointer;">
-                  <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="echo" data-idx="${i}" id="m-cell-echo-${i}" style="${echoColorStyle}">${echoStr}</span></td>
+                  <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="echo" data-idx="${i}" id="m-cell-echo-${i}" style="${echoColorStyle}">${tel.echoVal}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="mode" data-idx="${i}" id="m-cell-mode-${i}"><strong>${rRow.mode}</strong></span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="chan" data-idx="${i}" id="m-cell-chan-${i}">${rRow.mode === "SCAN" ? "" : `${rRow.ch} ${rRow.xy}`}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="sdi" data-idx="${i}" id="m-cell-sdi-${i}">${rRow.sdi === 0 ? "ALL" : String(rRow.sdi).padStart(2, "0")}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="disp" data-idx="${i}" id="m-cell-disp-${i}">${rRow.disp}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="ident" data-idx="${i}" id="m-cell-ident-${i}">${rRow.ident}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="nav" data-idx="${i}" id="m-cell-nav-${i}">${rRow.nav}</span></td>
-                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${i === curLine && curRx202 && rRow.disp !== "OFF" ? "has-data" : ""}" id="m-cell-bnr-${i}">${i === curLine ? (rRow.disp === "OFF" ? "--.-" : bnrDist) : "--.-"}</span></td>
-                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${i === curLine && curRx202 && memVal !== "--" ? "has-data" : ""}" id="m-cell-mem-${i}">${i === curLine ? memVal : "--"}</span></td>
-                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${i === curLine && curRx202 && bfVal !== "--" ? "has-data" : ""}" id="m-cell-bf-${i}">${i === curLine ? bfVal : "--"}</span></td>
-                  <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-cell-delta-${i}">--</span></td>
-                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${i === curLine && ((rxDispMode === "BCD" && curRx201) || (rxDispMode === "IDENT" && curRx246)) ? "has-data" : ""}" id="m-cell-bcd-${i}">${i === curLine ? bcdIdent : "----"}</span></td>
+                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${tel.hasBnr ? "has-data" : ""}" id="m-cell-bnr-${i}">${tel.bnrVal}</span></td>
+                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${tel.hasBnr && tel.memVal !== "--" ? "has-data" : ""}" id="m-cell-mem-${i}">${tel.memVal}</span></td>
+                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${tel.hasBnr && tel.bfVal !== "--" ? "has-data" : ""}" id="m-cell-bf-${i}">${tel.bfVal}</span></td>
+                  <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-cell-delta-${i}">${rRow.mode === "SCAN" ? "" : (i === curLine ? "--.-" : "")}</span></td>
+                  <td><span class="dme-cell-readonly dynapro-cell-readonly ${tel.hasBcd ? "has-data" : ""}" id="m-cell-bcd-${i}">${tel.bcdVal}</span></td>
                 </tr>
               `;}).join("")}
             </tbody>
@@ -9470,7 +9499,7 @@ async function ensureProfiles(force) {
           <!-- Bottom Telemetry Status Line -->
           <div class="dme-multi-status-row dynapro-multi-status-row">
             <span id="m-status-chan">CHANNEL: <strong>${activeRow.mode === "SCAN" ? "SCAN" : `${activeRow.ch} ${activeRow.xy}`}</strong></span>
-            <span id="m-status-dist">DISTANCE: <strong style="color:var(--accent);">${activeRow.disp === "OFF" ? "--.-" : bnrDist} NM</strong></span>
+            <span id="m-status-dist">DISTANCE: <strong style="color:var(--accent);">${activeTel.bnrVal || "--.-"} NM</strong></span>
           </div>
 
           <!-- Bottom 7 Softkeys -->
