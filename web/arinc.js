@@ -8174,89 +8174,130 @@ async function ensureProfiles(force) {
     if (identHalf) identHalf.classList.toggle("active", rxDispMode === "IDENT");
   }
 
-    function decodeDmeStandardRxWord(curRx) {
+  const DME_STD_LABEL_ORDER = ["035", "202", "201", "246", "247", "356", "354", "350", "377"];
+
+  function sortDmeStdRxWords(rxLabs) {
+    const arr = Array.isArray(rxLabs) ? rxLabs.slice() : [];
+    arr.sort((a, b) => {
+      const la = String(a && a.label || "").padStart(3, "0");
+      const lb = String(b && b.label || "").padStart(3, "0");
+      const ia = DME_STD_LABEL_ORDER.indexOf(la);
+      const ib = DME_STD_LABEL_ORDER.indexOf(lb);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return la.localeCompare(lb);
+    });
+    return arr;
+  }
+
+  function decodeDmeStandardRxWord(curRx) {
     let rxLabelStr = "035";
     let rxFunctStr = "DME FREQ";
+    let rxShortTag = "DME FREQ";
     let rxDataStr = "WAITING...";
     let rxSdiStr = "--";
-    let rxPadStr = "-------";
+    let rxPadStr = "";
     let rxSsmStr = "---";
     let rxParStr = "---";
     let rxRateStr = "---";
     let hasRealData = false;
 
     if (curRx) {
-      rxLabelStr = curRx.label || "035";
-      rxFunctStr = curRx.funct || "DME WORD";
+      rxLabelStr = String(curRx.label || "035").padStart(3, "0");
+      rxFunctStr = curRx.funct || `LBL ${rxLabelStr}`;
+      rxShortTag = rxFunctStr;
       rxSdiStr = String(curRx.sdi != null ? curRx.sdi : 0).padStart(2, "0");
-      rxPadStr = curRx.pads || "-------";
       rxSsmStr = curRx.ssm || "NML";
       rxParStr = curRx.par || curRx.parity || "ODD";
-      rxRateStr = String(curRx.rate_ms || curRx.period_ms || 150);
+      rxRateStr = String(curRx.rate_ms || curRx.period_ms || 143);
+
+      const rawNum = curRx.raw != null
+        ? (typeof curRx.raw === "string" ? parseInt(curRx.raw, 16) : Number(curRx.raw))
+        : NaN;
 
       if (rxLabelStr === "035") {
-        rxFunctStr = curRx.funct || "DME FREQ";
+        rxFunctStr = "DME FREQ";
+        rxShortTag = "DME FREQ";
+        if (curRx.pads && curRx.pads.length === 7 && /^[01]+$/.test(curRx.pads)) {
+          rxPadStr = curRx.pads;
+        } else if (!isNaN(rawNum) && rawNum !== 0) {
+          rxPadStr = ((rawNum >>> 10) & 0x7F).toString(2).padStart(7, "0");
+        } else {
+          rxPadStr = "0000000";
+        }
         if (curRx.eng_value != null && !isNaN(Number(curRx.eng_value))) {
           rxDataStr = `${Number(curRx.eng_value).toFixed(2)} MHZ`;
           hasRealData = true;
         } else if (curRx.data && curRx.data !== "—" && curRx.data !== "WAITING...") {
-          rxDataStr = (curRx.data.toUpperCase().includes("MHZ")) ? curRx.data.toUpperCase() : `${curRx.data} MHZ`;
+          const m = String(curRx.data).match(/(\d+\.\d+)/);
+          rxDataStr = m ? `${Number(m[1]).toFixed(2)} MHZ` : curRx.data.toUpperCase();
           hasRealData = true;
         } else if (curRx.data_text && curRx.data_text !== "—" && curRx.data_text !== "WAITING...") {
-          rxDataStr = (curRx.data_text.toUpperCase().includes("MHZ")) ? curRx.data_text.toUpperCase() : `${curRx.data_text} MHZ`;
+          const m = String(curRx.data_text).match(/(\d+\.\d+)/);
+          rxDataStr = m ? `${Number(m[1]).toFixed(2)} MHZ` : curRx.data_text.toUpperCase();
           hasRealData = true;
-        } else if (curRx.raw) {
-          const rn = parseInt(curRx.raw, 16) || Number(curRx.raw);
-          if (!isNaN(rn) && rn !== 0) {
-            const d19 = (rn >>> 10) & 0x7FFFF;
-            const d0 = d19 & 0xF;
-            const d1 = (d19 >>> 4) & 0xF;
-            const d2 = (d19 >>> 8) & 0xF;
-            const d3 = (d19 >>> 12) & 0xF;
-            const freq = 100 + d3 * 10 + d2 + d1 * 0.1 + (d0 >= 5 ? 0.05 : 0);
-            rxDataStr = `${freq.toFixed(2)} MHZ`;
-            hasRealData = true;
-          } else {
-            rxDataStr = "WAITING...";
-          }
-        } else {
-          rxDataStr = "WAITING...";
         }
-      } else if (rxLabelStr === "201") {
-        rxFunctStr = curRx.funct || "BCD DIST";
+      } else if (rxLabelStr === "202") {
+        rxFunctStr = "DIST BNR";
+        rxShortTag = "DIST BNR";
+        // CMM 1.1.3: BNR PAD shows bit 12 (foreground/background) and bit 11 (memory on/off), left to right
+        if (!isNaN(rawNum) && rawNum !== 0) {
+          const b12 = (rawNum >>> 11) & 1;
+          const b11 = (rawNum >>> 10) & 1;
+          rxPadStr = `${b12}${b11}`;
+        } else if (curRx.pads && /^[01]{2}$/.test(curRx.pads)) {
+          rxPadStr = curRx.pads;
+        } else {
+          rxPadStr = "10";
+        }
         if (curRx.eng_value != null && !isNaN(Number(curRx.eng_value))) {
           rxDataStr = `${Number(curRx.eng_value).toFixed(2)} NM`;
           hasRealData = true;
         } else if (curRx.data && curRx.data !== "—") {
-          rxDataStr = (curRx.data.toUpperCase().includes("NM")) ? curRx.data : `${curRx.data} NM`;
-          hasRealData = true;
-        } else if (curRx.data_text && curRx.data_text !== "—") {
-          rxDataStr = (curRx.data_text.toUpperCase().includes("NM")) ? curRx.data_text : `${curRx.data_text} NM`;
+          rxDataStr = String(curRx.data).toUpperCase().includes("NM") ? curRx.data : `${curRx.data} NM`;
           hasRealData = true;
         } else {
           rxDataStr = "--.-- NM";
         }
-      } else if (rxLabelStr === "202") {
-        rxFunctStr = curRx.funct || "BNR DIST";
+      } else if (rxLabelStr === "201") {
+        rxFunctStr = "DIST BCD";
+        rxShortTag = "DIST BCD";
+        rxPadStr = "";
         if (curRx.eng_value != null && !isNaN(Number(curRx.eng_value))) {
           rxDataStr = `${Number(curRx.eng_value).toFixed(2)} NM`;
           hasRealData = true;
         } else if (curRx.data && curRx.data !== "—") {
-          rxDataStr = (curRx.data.toUpperCase().includes("NM")) ? curRx.data : `${curRx.data} NM`;
-          hasRealData = true;
-        } else if (curRx.data_text && curRx.data_text !== "—") {
-          rxDataStr = (curRx.data_text.toUpperCase().includes("NM")) ? curRx.data_text : `${curRx.data_text} NM`;
+          rxDataStr = String(curRx.data).toUpperCase().includes("NM") ? curRx.data : `${curRx.data} NM`;
           hasRealData = true;
         } else {
           rxDataStr = "--.-- NM";
         }
       } else if (rxLabelStr === "246") {
-        rxFunctStr = curRx.funct || "DME IDENT";
-        rxDataStr = curRx.data || curRx.eng_value || curRx.data_text || "IDENT";
-        hasRealData = Boolean(rxDataStr && rxDataStr !== "----");
+        rxFunctStr = "DME ID#1";
+        rxShortTag = "DME ID#1";
+        rxPadStr = "";
+        const v = curRx.data || curRx.data_text || "";
+        rxDataStr = (v && v !== "—") ? v : "--";
+        hasRealData = Boolean(rxDataStr && rxDataStr !== "--");
+      } else if (rxLabelStr === "247") {
+        rxFunctStr = "DME ID#2";
+        rxShortTag = "DME ID#2";
+        rxPadStr = "";
+        const v = curRx.data || curRx.data_text || "";
+        rxDataStr = (v && v !== "—") ? v : "--";
+        hasRealData = Boolean(rxDataStr && rxDataStr !== "--");
+      } else if (rxLabelStr === "356" || rxLabelStr === "354" || rxLabelStr === "350" || rxLabelStr === "377") {
+        rxFunctStr = rxLabelStr === "350" ? "MAIN DAT1" : (rxLabelStr === "377" ? "EQUIP ID" : `LBL ${rxLabelStr}`);
+        rxShortTag = `LBL ${rxLabelStr}`;
+        rxPadStr = "";
+        rxDataStr = (curRx.data && curRx.data !== "—") ? curRx.data : (curRx.raw || "--");
+        hasRealData = Boolean(rxDataStr && rxDataStr !== "--");
       } else {
-        rxFunctStr = curRx.funct || curRx.name || "DME WORD";
-        rxDataStr = (curRx.data && curRx.data !== "—") ? curRx.data : (curRx.eng_value != null ? String(curRx.eng_value) : (curRx.data_text || (curRx.raw ? `0x${curRx.raw}` : "DATA")));
+        rxFunctStr = curRx.funct || `LBL ${rxLabelStr}`;
+        rxShortTag = `LBL ${rxLabelStr}`;
+        rxPadStr = (curRx.pads && curRx.pads !== "-") ? curRx.pads : "";
+        rxDataStr = (curRx.data && curRx.data !== "—") ? curRx.data : (curRx.eng_value != null ? String(curRx.eng_value) : (curRx.data_text || (curRx.raw ? String(curRx.raw) : "DATA")));
         hasRealData = Boolean(rxDataStr && rxDataStr !== "WAITING..." && rxDataStr !== "—");
       }
     }
@@ -8264,6 +8305,7 @@ async function ensureProfiles(force) {
     return {
       label: rxLabelStr,
       funct: rxFunctStr,
+      shortTag: rxShortTag,
       data: rxDataStr,
       sdi: rxSdiStr,
       pad: rxPadStr,
@@ -8274,80 +8316,94 @@ async function ensureProfiles(force) {
     };
   }
 
+  function renderDmeStdRxRowsHtml(rxLabsSorted, rxCh, activeIdx) {
+    if (!rxLabsSorted.length) {
+      return `
+        <tr id="std-rx-row">
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-ch-cell">RX-${escAttr(rxCh)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-funct-cell">DME FREQ</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-label-cell">035</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-data-cell">WAITING...</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-sdi-cell">--</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-pad-cell">-------</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-ssm-cell">---</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-par-cell">---</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-rate-cell">---</span></td>
+        </tr>
+      `;
+    }
+    return rxLabsSorted.map((item, idx) => {
+      const dec = decodeDmeStandardRxWord(item);
+      const isFocused = idx === activeIdx;
+      return `
+        <tr class="std-rx-data-row" data-rx-idx="${idx}" style="cursor:pointer;${isFocused ? "background:rgba(13,148,136,0.08);" : ""}">
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" ${idx === 0 ? 'id="std-rx-ch-cell"' : ""}>${idx === 0 ? `RX-${escAttr(rxCh)}` : ""}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" style="font-weight:${isFocused ? "700" : "600"};">${escAttr(dec.funct)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly">${escAttr(dec.label)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly ${dec.hasData ? "has-data" : ""}" style="font-weight:700;">${escAttr(dec.data)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly">${escAttr(dec.sdi)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly" style="font-weight:600;">${escAttr(dec.pad)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly">${escAttr(dec.ssm)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly">${escAttr(dec.par)}</span></td>
+          <td><span class="dme-cell-readonly dynapro-cell-readonly">${escAttr(dec.rate)}</span></td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  function renderDmeStdRxChipsHtml(rxLabsSorted, activeIdx) {
+    if (!rxLabsSorted.length) {
+      return `<span class="muted" style="font-size:11px;">NO RECEIVED WORDS</span>`;
+    }
+    return rxLabsSorted.map((item, idx) => {
+      const dec = decodeDmeStandardRxWord(item);
+      const isAct = idx === activeIdx;
+      return `<button type="button" class="std-rx-word-chip ${isAct ? "active" : ""}" data-rx-idx="${idx}" style="padding:2px 7px;border-radius:4px;font-size:11px;font-family:var(--mono,monospace);font-weight:700;cursor:pointer;border:1px solid ${isAct ? "#0d9488" : "var(--border,#cbd5e1)"};background:${isAct ? "#0d9488" : "#fff"};color:${isAct ? "#fff" : "#334155"};">${escAttr(dec.shortTag)}</button>`;
+    }).join("") + `<span class="mono" style="margin-left:auto;font-size:11px;font-weight:700;color:#0d9488;white-space:nowrap;">${rxLabsSorted.length} WORDS</span>`;
+  }
+
   function patchDmeStandardRx(s) {
     if (!s) return;
     dmeStandardState.lastSnap = s;
     const curSlotIdx = dmeStandardState.activeSlot || 0;
     const txCh = dmeStandardState.txBus || "A";
     const rxCh = dmeStandardState.rxBus || "A";
-    const stepDir = dmeStandardState.stepDir || "INC";
 
     // 1. Toolbar pill
     const pill = document.querySelector(".dynapro-dme-crt .pill-run, .lru-toolbar .pill-run");
     if (pill) pill.innerHTML = `BUS TX-${txCh} &bull; RX-${rxCh}`;
 
-    // 2. Channel Headers
-    const hdrTx = document.getElementById("std-hdr-tx");
-    if (hdrTx) {
-      hdrTx.innerHTML = `CHANNEL ${txCh} &mdash; TRANSMITTED WORDS &nbsp;&nbsp;&nbsp; SLOT <span class="dme-inv-box dynapro-inv-box" id="std-slot-box" style="cursor:pointer; vertical-align:middle;">${curSlotIdx}</span>`;
-    }
-
-    // 3. Slot Indicator Box fallback
+    // 2. Channel Headers & Slot Indicator
+    const hdrTxLbl = document.getElementById("std-hdr-tx-title");
+    if (hdrTxLbl) hdrTxLbl.textContent = `CHANNEL ${txCh} — TRANSMITTED WORDS`;
     const slotBox = document.getElementById("std-slot-box");
     if (slotBox) slotBox.textContent = String(curSlotIdx);
 
-    // 4. Received Word
-    const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+    // 3. Sorted Received Words (matching JcAIR Photo 2 & CMM 1.1.3)
+    const rawRxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+    const rxLabs = sortDmeStdRxWords(rawRxLabs);
     const totalRx = rxLabs.length;
     let rxIdx = dmeStandardState.rxWordIndex || 0;
     if (rxIdx >= totalRx) {
-      rxIdx = totalRx > 0 ? totalRx - 1 : 0;
+      rxIdx = totalRx > 0 ? 0 : 0;
       dmeStandardState.rxWordIndex = rxIdx;
     }
-    const curRx = (totalRx > 0) ? rxLabs[rxIdx] : null;
+    const curRx = totalRx > 0 ? rxLabs[rxIdx] : null;
     const rxDecoded = decodeDmeStandardRxWord(curRx);
 
-    const rxChCell = document.getElementById("std-rx-ch-cell");
-    if (rxChCell) rxChCell.textContent = `RX-${rxCh}`;
-
-    const rxFunctCell = document.getElementById("std-rx-funct-cell");
-    if (rxFunctCell) rxFunctCell.textContent = rxDecoded.funct;
-
-    const rxLblCell = document.getElementById("std-rx-label-cell");
-    if (rxLblCell) rxLblCell.textContent = rxDecoded.label;
-
-    const rxDataCell = document.getElementById("std-rx-data-cell");
-    if (rxDataCell) {
-      rxDataCell.textContent = rxDecoded.data;
-      rxDataCell.className = `dme-cell-readonly dynapro-cell-readonly ${rxDecoded.hasData ? "has-data" : ""}`;
+    const hdrRxTitle = document.getElementById("std-hdr-rx-words");
+    if (hdrRxTitle) {
+      hdrRxTitle.textContent = `CHANNEL ${rxCh} — RECEIVED WORDS`;
     }
 
-    const rxSdiCell = document.getElementById("std-rx-sdi-cell");
-    if (rxSdiCell) rxSdiCell.textContent = rxDecoded.sdi;
+    const chipsEl = document.getElementById("std-rx-word-chips");
+    if (chipsEl) {
+      chipsEl.innerHTML = renderDmeStdRxChipsHtml(rxLabs, rxIdx);
+    }
 
-    const rxPadCell = document.getElementById("std-rx-pad-cell");
-    if (rxPadCell) rxPadCell.textContent = rxDecoded.pad;
-
-    const rxSsmCell = document.getElementById("std-rx-ssm-cell");
-    if (rxSsmCell) rxSsmCell.textContent = rxDecoded.ssm;
-
-    const rxParCell = document.getElementById("std-rx-par-cell");
-    if (rxParCell) rxParCell.textContent = rxDecoded.par;
-
-    const rxRateCell = document.getElementById("std-rx-rate-cell");
-    if (rxRateCell) rxRateCell.textContent = rxDecoded.rate;
-
-    // Header counter indicator for RX words
-    const hdrRxWords = document.getElementById("std-hdr-rx-words");
-    if (hdrRxWords) {
-      if (totalRx === 0) {
-        hdrRxWords.textContent = `CHANNEL ${rxCh} — RECEIVED WORDS`;
-      } else if (totalRx === 1) {
-        hdrRxWords.textContent = `CHANNEL ${rxCh} — RECEIVED WORDS: 1 (${rxLabs[0].label})`;
-      } else {
-        const pgInfo = totalRx > 6 ? ` • PG ${Math.floor(rxIdx / 6) + 1}/${Math.ceil(totalRx / 6)}` : "";
-        hdrRxWords.textContent = `CHANNEL ${rxCh} — RECEIVED WORDS: ${totalRx} (WORD ${rxIdx + 1}/${totalRx}${pgInfo})`;
-      }
+    const rxTbody = document.getElementById("std-rx-rows-body");
+    if (rxTbody) {
+      rxTbody.innerHTML = renderDmeStdRxRowsHtml(rxLabs, rxCh, rxIdx);
     }
 
     // 5. Middle Rate Status Line
@@ -9801,11 +9857,12 @@ async function ensureProfiles(force) {
       return `<span class="dme-cursor-bit ${isAct ? "cursor-active-bit" : ""}" data-field="SSM" data-pos="0">${ssmStr}</span>`;
     };
 
-    const rxLabs = (s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+    const rawRxLabs = (s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+    const rxLabs = sortDmeStdRxWords(rawRxLabs);
     const totalRx = rxLabs.length;
     let rxIdx = dmeStandardState.rxWordIndex || 0;
     if (rxIdx >= totalRx) {
-      rxIdx = totalRx > 0 ? totalRx - 1 : 0;
+      rxIdx = 0;
       dmeStandardState.rxWordIndex = rxIdx;
     }
     const curRx = (totalRx > 0) ? rxLabs[rxIdx] : null;
@@ -9820,7 +9877,7 @@ async function ensureProfiles(force) {
       <div class="lru-toolbar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:nowrap; gap:12px;">
         <div style="min-width:0; flex-shrink:1;">
           <div class="panel-title" style="margin-bottom:.2rem; white-space:nowrap;">DME STANDARD NAV</div>
-          <p class="muted" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin:0; font-size:11.5px;">Standard LRU Format (ARINC 709 / CMM Chapter 1 Section 4.B)</p>
+          <p class="muted" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin:0; font-size:11.5px;">Standard LRU Format (ARINC 709 / CMM 1.1.3 &mdash; RX-A &amp; RX-B Word Verification)</p>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex-shrink:0;">
           <span class="pill pill-run" style="white-space:nowrap;">BUS TX-${txCh} &bull; RX-${rxCh}</span>
@@ -9832,54 +9889,61 @@ async function ensureProfiles(force) {
       </div>
       <div class="dme-hmi-workbench dynapro-dme-crt">
         <div class="dynapro-dme-content">
-          <!-- Top Header Line (Matched to Single Mode Geometry) -->
-          <div class="dme-hmi-hdr-line dynapro-dme-hdr-line">
-            <span id="std-hdr-tx">CHANNEL ${txCh} &mdash; TRANSMITTED WORDS &nbsp;&nbsp;&nbsp; SLOT <span class="dme-inv-box dynapro-inv-box" id="std-slot-box" style="cursor:pointer; vertical-align:middle;">${curSlotIdx}</span></span>
-            <span id="std-hdr-rx-words">CHANNEL ${rxCh} &mdash; RECEIVED WORDS${totalRx > 1 ? `: ${totalRx} (WORD ${rxIdx + 1}/${totalRx})` : (totalRx === 1 ? `: 1 (${rxLabs[0].label})` : "")}</span>
+          <!-- JcAIR T1200B Top Word Summary Bar (Left: TX Slot, Right: All Received Words + Count) -->
+          <div style="display:grid; grid-template-columns:1fr 1.85fr; gap:12px; margin-bottom:10px; padding:8px 10px; border:1px solid var(--border,#e2e8f0); border-radius:8px; background:#f8fafc;">
+            <div>
+              <div id="std-hdr-tx-title" class="mono" style="font-size:11px; font-weight:700; color:#64748b; margin-bottom:5px;">CHANNEL ${txCh} &mdash; TRANSMITTED WORDS</div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span class="mono" style="font-size:12.5px; font-weight:700; color:#0f172a;">DME FREQ <span class="muted">(035)</span></span>
+                <button type="button" id="std-slot-btn" title="Click to cycle TX Slot (0–9)" style="display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:5px; border:1px solid #0d9488; background:#0d9488; color:#fff; font-family:var(--mono,monospace); font-size:11.5px; font-weight:700; cursor:pointer;">
+                  SLOT <span id="std-slot-box">${curSlotIdx}</span>
+                </button>
+              </div>
+            </div>
+            <div style="border-left:1px solid var(--border,#e2e8f0); padding-left:12px;">
+              <div id="std-hdr-rx-words" class="mono" style="font-size:11px; font-weight:700; color:#64748b; margin-bottom:5px;">CHANNEL ${rxCh} &mdash; RECEIVED WORDS</div>
+              <div id="std-rx-word-chips" style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;">
+                ${renderDmeStdRxChipsHtml(rxLabs, rxIdx)}
+              </div>
+            </div>
           </div>
 
-          <!-- Table with Transmitted and Received Words -->
-          <table class="dme-hmi-table dynapro-dme-table">
-            <thead>
-              <tr>
-                <th style="width:10%;">CHAN</th>
-                <th style="width:14%;">FUNCT</th>
-                <th style="width:9%;">LABEL</th>
-                <th style="width:20%;">DATA</th>
-                <th style="width:8%;">SDI</th>
-                <th style="width:13%;">PAD</th>
-                <th style="width:8%;">SSM</th>
-                <th style="width:8%;">PAR</th>
-                <th style="width:10%;">RATE(ms)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <!-- Transmitted Word Row (Editable) -->
-              <tr id="std-tx-row">
-                <td class="clickable-cell" id="std-td-tx-ch"><span class="dme-cell-edit dynapro-cell-edit" id="std-tx-ch-cell">TX-${txCh}</span></td>
-                <td><span class="dme-cell-edit dynapro-cell-edit">DME FREQ</span></td>
-                <td class="clickable-cell" id="std-td-label"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "LABEL" ? "cursor-active" : ""}" id="std-label-cell">${curSlot.label_octal}</span></td>
-                <td class="clickable-cell" id="std-td-data"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "DATA" ? "cursor-active" : ""}" id="std-data-cell" style="font-weight:700;">${renderDataHtml(curSlot.freq, isCurActInit && curFldInit === "DATA", curPosInit)}</span></td>
-                <td class="clickable-cell" id="std-td-sdi"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SDI" ? "cursor-active" : ""}" id="std-sdi-cell">${renderSdiHtml(curSlot.sdi, isCurActInit && curFldInit === "SDI", curPosInit)}</span></td>
-                <td class="clickable-cell" id="std-td-pad"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAD" ? "cursor-active" : ""}" id="std-pad-cell" style="font-weight:700;">${renderPadHtml(curSlot.pad, isCurActInit && curFldInit === "PAD", curPosInit)}</span></td>
-                <td class="clickable-cell" id="std-td-ssm"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SSM" ? "cursor-active" : ""}" id="std-ssm-cell">${renderSsmHtml(curSlot.ssm, isCurActInit && curFldInit === "SSM", curPosInit)}</span></td>
-                <td class="clickable-cell" id="std-td-par"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAR" ? "cursor-active" : ""}" id="std-par-cell">${curSlot.parity}</span></td>
-                <td class="clickable-cell" id="std-td-rate"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "RATE" ? "cursor-active" : ""}" id="std-rate-cell">${curSlot.rate}</span></td>
-              </tr>
-              <!-- Received Word Row (Strictly Read-Only) -->
-              <tr id="std-rx-row">
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-ch-cell">RX-${rxCh}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-funct-cell">${rxDecoded.funct}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-label-cell">${rxDecoded.label}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${rxDecoded.hasData ? "has-data" : ""}" id="std-rx-data-cell">${rxDecoded.data}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-sdi-cell">${rxDecoded.sdi}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-pad-cell">${rxDecoded.pad}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-ssm-cell">${rxDecoded.ssm}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-par-cell">${rxDecoded.par}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="std-rx-rate-cell">${rxDecoded.rate}</span></td>
-              </tr>
-            </tbody>
-          </table>
+          <!-- Table with Editable TX Row + Multi-Row Live RX Words (DME FREQ, DIST BNR, DIST BCD, ID#1, ID#2, etc.) -->
+          <div style="max-height:260px; overflow-y:auto;">
+            <table class="dme-hmi-table dynapro-dme-table">
+              <thead>
+                <tr>
+                  <th style="width:9%;">CHAN</th>
+                  <th style="width:14%;">FUNCT</th>
+                  <th style="width:9%;">LABEL</th>
+                  <th style="width:20%;">DATA</th>
+                  <th style="width:8%;">SDI</th>
+                  <th style="width:14%;">PAD</th>
+                  <th style="width:8%;">SSM</th>
+                  <th style="width:8%;">PAR</th>
+                  <th style="width:10%;">RATE(ms)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- Transmitted Word Row (Editable) -->
+                <tr id="std-tx-row" style="border-bottom:2px solid var(--border,#cbd5e1);">
+                  <td class="clickable-cell" id="std-td-tx-ch"><span class="dme-cell-edit dynapro-cell-edit" id="std-tx-ch-cell">TX-${txCh}</span></td>
+                  <td><span class="dme-cell-edit dynapro-cell-edit">DME FREQ</span></td>
+                  <td class="clickable-cell" id="std-td-label"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "LABEL" ? "cursor-active" : ""}" id="std-label-cell">${curSlot.label_octal}</span></td>
+                  <td class="clickable-cell" id="std-td-data"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "DATA" ? "cursor-active" : ""}" id="std-data-cell" style="font-weight:700;">${renderDataHtml(curSlot.freq, isCurActInit && curFldInit === "DATA", curPosInit)}</span></td>
+                  <td class="clickable-cell" id="std-td-sdi"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SDI" ? "cursor-active" : ""}" id="std-sdi-cell">${renderSdiHtml(curSlot.sdi, isCurActInit && curFldInit === "SDI", curPosInit)}</span></td>
+                  <td class="clickable-cell" id="std-td-pad"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAD" ? "cursor-active" : ""}" id="std-pad-cell" style="font-weight:700;">${renderPadHtml(curSlot.pad, isCurActInit && curFldInit === "PAD", curPosInit)}</span></td>
+                  <td class="clickable-cell" id="std-td-ssm"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SSM" ? "cursor-active" : ""}" id="std-ssm-cell">${renderSsmHtml(curSlot.ssm, isCurActInit && curFldInit === "SSM", curPosInit)}</span></td>
+                  <td class="clickable-cell" id="std-td-par"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAR" ? "cursor-active" : ""}" id="std-par-cell">${curSlot.parity}</span></td>
+                  <td class="clickable-cell" id="std-td-rate"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "RATE" ? "cursor-active" : ""}" id="std-rate-cell">${curSlot.rate}</span></td>
+                </tr>
+              </tbody>
+              <!-- Received Words Rows (Read-Only, Multi-Row Live View) -->
+              <tbody id="std-rx-rows-body">
+                ${renderDmeStdRxRowsHtml(rxLabs, rxCh, rxIdx)}
+              </tbody>
+            </table>
+          </div>
 
           <!-- Middle Rate Status Line -->
           <div class="dme-std-rate-row dynapro-std-rate-row" style="display:flex; justify-content:space-between; align-items:center;">
@@ -10078,13 +10142,34 @@ async function ensureProfiles(force) {
       }
     };
 
-    // Slot advance
+    // Slot advance (click SLOT button)
     const advanceSlot = () => {
       dmeStandardState.activeSlot = ((dmeStandardState.activeSlot || 0) + 1) % 10;
       updateTxRowDOM();
       patchDmeStandardRx(dmeStandardState.lastSnap || snap);
     };
-    p.querySelector("#std-slot-box").onclick = advanceSlot;
+    const slotBtnEl = p.querySelector("#std-slot-btn") || p.querySelector("#std-slot-box");
+    if (slotBtnEl) slotBtnEl.onclick = advanceSlot;
+
+    // Click any received word chip or RX table row to focus/highlight it
+    const selectRxWordIdx = (idx) => {
+      dmeStandardState.rxWordIndex = Number(idx) || 0;
+      patchDmeStandardRx(dmeStandardState.lastSnap || snap);
+    };
+    const chipsWrap = p.querySelector("#std-rx-word-chips");
+    if (chipsWrap) {
+      chipsWrap.addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-rx-idx]");
+        if (chip) selectRxWordIdx(chip.dataset.rxIdx);
+      });
+    }
+    const rxRowsWrap = p.querySelector("#std-rx-rows-body");
+    if (rxRowsWrap) {
+      rxRowsWrap.addEventListener("click", (e) => {
+        const tr = e.target.closest("tr[data-rx-idx]");
+        if (tr) selectRxWordIdx(tr.dataset.rxIdx);
+      });
+    }
 
     // Toggle TX bus
     const toggleTxBus = async (targetBus) => {
@@ -10128,8 +10213,8 @@ async function ensureProfiles(force) {
       if (rxaHalf) rxaHalf.classList.toggle("active", nextBus === "A");
       if (rxbHalf) rxbHalf.classList.toggle("active", nextBus === "B");
 
-      const rxChCell = p.querySelector("#std-rx-ch-cell");
-      if (rxChCell) rxChCell.textContent = `RX-${nextBus}`;
+      dmeStandardState.rxWordIndex = 0;
+      patchDmeStandardRx(dmeStandardState.lastSnap || snap);
 
       try {
         const res = await fetch("/api/arinc/channel", {

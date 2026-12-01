@@ -1339,6 +1339,11 @@ class ArincSession:
                     self.channel[b].rx_enable = True
                     self.channel[b].high_speed = False
                     self.channel[b].bit_rate_kbps = 12.5
+                elif b in ("A", "B"):
+                    # Keep both RX-A (CH 0) and RX-B (CH 2) live for CMM 1.1.3 / 1.1.4 / 1.1.5 bus switching
+                    self.channel[b].rx_enable = True
+                    self.channel[b].high_speed = False
+                    self.channel[b].bit_rate_kbps = 12.5
                 else:
                     self.channel[b].high_speed = False
                     self.channel[b].bit_rate_kbps = 12.5
@@ -1346,12 +1351,24 @@ class ArincSession:
                         self.channel[b].tx_enable = False
                         self.channel[b].rx_enable = False
             self.rx[bus].enabled = True
+            self.rx["A"].enabled = True
+            self.rx["B"].enabled = True
             self.tx_ch = bus
             self.rx_ch = bus
             self.tx_profile[bus] = "dme"
             self.rx_profile[bus] = "dme"
             self._disarm_specials_unlocked(keep="dme")
-            self._scope_rx_to_profile_unlocked(load_profile("dme"), bus)
+            if mode == "standard":
+                # Standard Nav displays ALL received DME words (035, 201, 202, 246, 247, 350, 354, 356, 377) on RX-A & RX-B
+                self.rx["A"].filter_labels = []
+                self.rx["A"].filter_sdi = None
+                self.rx["B"].filter_labels = []
+                self.rx["B"].filter_sdi = None
+            else:
+                self._scope_rx_to_profile_unlocked(load_profile("dme"), bus)
+                other_rx = "B" if bus == "A" else "A"
+                self.rx[other_rx].filter_labels = []
+                self.rx[other_rx].filter_sdi = None
 
             is_same_family = (prev_mode == mode) or (prev_mode in {"standard", "single"} and mode in {"standard", "single"})
             has_configured_slots = any(

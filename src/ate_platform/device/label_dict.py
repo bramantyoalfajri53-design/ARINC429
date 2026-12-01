@@ -279,6 +279,8 @@ def decode_received(word: int, *, display_mode: str = "ENG") -> dict[str, Any]:
             pass
         ssm_name = ssm_name_from_bits(decoded.ssm, spec.encoding, spec.ssm)
         pads = format_pads(decoded.data19, spec.pads)
+        if isinstance(extra, dict) and extra.get("pads"):
+            pads = str(extra["pads"])
 
     if decoded.label_octal == "202":
         if not mem:
