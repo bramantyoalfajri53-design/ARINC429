@@ -567,6 +567,10 @@ def decode_dme_distance_201(word: int) -> dict[str, Any]:
         dist_nm = round(val / 100.0, 2)
         if dist_nm > 400.0:
             dist_nm = round(val / 10.0, 1)
+
+    # ARINC 429 BCD SSM=11 (MIN) indicates negative distance (e.g. -0.01 NM at zero range)
+    if ssm == 3 and dist_nm > 0:
+        dist_nm = -dist_nm
         
     parity_odd = word_parity_odd(w)
     return {
