@@ -3827,6 +3827,42 @@ function renderCmcSlide6Channels(container, r, s) {
     }
   }
 
+  async function refreshLruView(btn, onUpdated) {
+    const origHtml = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "↻ Refreshing...";
+    }
+    try {
+      const fresh = await api("/api/arinc/status");
+      if (fresh) {
+        snap = fresh;
+        if (typeof onUpdated === "function") {
+          onUpdated(fresh);
+        } else {
+          render(fresh, { force: true });
+        }
+      }
+      if (btn) {
+        btn.textContent = "✓ Refreshed";
+        btn.style.color = "var(--accent, #0d9488)";
+        setTimeout(() => {
+          if (btn) {
+            btn.innerHTML = origHtml;
+            btn.style.color = "";
+            btn.disabled = false;
+          }
+        }, 800);
+      }
+    } catch (e) {
+      if (btn) {
+        btn.innerHTML = origHtml;
+        btn.disabled = false;
+      }
+      console.warn("LRU refresh failed:", e);
+    }
+  }
+
   function renderTopbar(s) {
     const rp = $("run-pill");
     rp.textContent = s.running ? "RUNNING" : "STOPPED";
@@ -4748,6 +4784,7 @@ function renderStandardLru(r, s) {
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex-shrink:0;">
       <span class="pill pill-run" style="white-space:nowrap;">BUS TX-${txCh} &bull; RX-${rxCh} &bull; ${curRate} KBPS</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-std-lru-refresh" style="white-space:nowrap;" title="Refresh live RX/TX data without resetting settings">↻ Refresh</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btn-std-reset-def" style="white-space:nowrap;">Reset Defaults</button>
       <button type="button" class="btn btn-outline btn-sm" id="btn-std-tx-word" style="white-space:nowrap;">Transmit Active Word</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btn-std-lru-back" style="white-space:nowrap;">&lt; LRU Select</button>
@@ -5284,6 +5321,14 @@ function renderStandardLru(r, s) {
   const topBack = toolbar.querySelector("#btn-std-lru-back");
   if (topBack) topBack.onclick = () => navTo("avionics_lru");
 
+  const stdRefreshBtn = toolbar.querySelector("#btn-std-lru-refresh");
+  if (stdRefreshBtn) {
+    stdRefreshBtn.onclick = () => refreshLruView(stdRefreshBtn, (fresh) => {
+      standardLruState.lastSnap = fresh;
+      patchStandardLruRx(fresh);
+    });
+  }
+
   const resetBtn = toolbar.querySelector("#btn-std-reset-def");
   if (resetBtn) {
     resetBtn.onclick = async () => {
@@ -5685,6 +5730,7 @@ function renderHfScreen(r, s) {
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex-shrink:0;">
       <span class="pill pill-run" id="hf-toolbar-pill" style="white-space:nowrap;">BUS TX-${txCh} &bull; RX-${rxCh} &bull; ${Number(hfScreenState.bitRate).toFixed(1)} KBPS</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-hf-refresh" style="white-space:nowrap;" title="Refresh live RX/TX data without resetting settings">↻ Refresh</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btn-hf-reset-def" style="white-space:nowrap;">Reset Defaults</button>
       <button type="button" class="btn btn-outline btn-sm" id="btn-hf-tx-word" style="white-space:nowrap;">Transmit Active Word</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btn-hf-back" style="white-space:nowrap;">&lt; LRU Select</button>
@@ -5917,6 +5963,13 @@ function renderHfScreen(r, s) {
 
   const topBack = toolbar.querySelector("#btn-hf-back");
   if (topBack) topBack.addEventListener("click", () => navTo("avionics_lru"));
+
+  const hfRefreshBtn = toolbar.querySelector("#btn-hf-refresh");
+  if (hfRefreshBtn) {
+    hfRefreshBtn.onclick = () => refreshLruView(hfRefreshBtn, (fresh) => {
+      patchHfRx(fresh);
+    });
+  }
 
   // Save backend helper
   const saveHfConfig = async () => {
@@ -6262,10 +6315,15 @@ function renderVhfAlign(r, s) {
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex-shrink:0;">
       <span class="pill pill-run" style="white-space:nowrap;">BUS TX-C &bull; RX-C &bull; 100 KBPS</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-vhf-refresh" style="white-space:nowrap;" title="Refresh live VHF-900 echo and alignment state">↻ Refresh</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btn-vhf-top-back" style="white-space:nowrap;">&lt; LRU Select</button>
     </div>
   `;
   p.appendChild(toolbar);
+  const vhfRefreshBtn = toolbar.querySelector("#btn-vhf-refresh");
+  if (vhfRefreshBtn) {
+    vhfRefreshBtn.onclick = () => refreshLruView(vhfRefreshBtn, (fresh) => patchVhfAlignRx(fresh));
+  }
 
   const container = el("div", "vhf-align-container");
 
@@ -8505,6 +8563,23 @@ async function ensureProfiles(force) {
   }
 
   function renderDmeSingle(r, s) {
+    if (!dmeSingleState._hydrated && s) {
+      dmeSingleState._hydrated = true;
+      if (s.tx_ch) dmeSingleState.txBus = s.tx_ch;
+      if (s.rx_ch) dmeSingleState.rxBus = s.rx_ch;
+      const b0 = dmeSingleState.txBus || "A";
+      const s0 = (s.tx && s.tx[b0] && s.tx[b0][0]) || null;
+      if (s0 && s0.eng_value != null && Number.isFinite(Number(s0.eng_value))) {
+        dmeSingleState.freq = Number(s0.eng_value);
+      }
+      if (s0 && s0.sdi != null) dmeSingleState.sdi = Number(s0.sdi);
+      if (s0 && s0.pads && s0.pads !== "-") {
+        const p7 = String(s0.pads).padStart(7, "0").slice(-7);
+        dmeSingleState.pad = p7;
+        dmeSingleState.ident = p7[0] === "1" ? "ON" : "OFF";
+        dmeSingleState.disp = p7[1] === "1" ? "ON" : "OFF";
+      }
+    }
     const txCh = dmeSingleState.txBus || s.tx_ch || "A";
     const rxCh = dmeSingleState.rxBus || s.rx_ch || "A";
     const txSlots = (s.tx && s.tx[txCh]) || [];
@@ -8589,6 +8664,7 @@ async function ensureProfiles(force) {
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <span class="pill pill-run">BUS TX-${txCh} &bull; RX-${rxCh}</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-refresh" title="Refresh live RX/TX data without resetting settings">↻ Refresh</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-back">&lt; Back to DME Modes</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-lrus">&lt; LRU Select</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-single-reset" title="Reset all Single Channel settings to factory defaults">↺ Reset Defaults</button>
@@ -9333,6 +9409,8 @@ async function ensureProfiles(force) {
     };
 
     // Bottom buttons
+    const singleRefBtn = p.querySelector("#btn-dme-single-refresh");
+    if (singleRefBtn) singleRefBtn.onclick = () => refreshLruView(singleRefBtn, (fresh) => patchDmeSingleRx(fresh));
     p.querySelector("#btn-dme-single-back").onclick = () => navTo("dme_config");
     p.querySelector("#btn-dme-single-lrus").onclick = () => navTo("avionics_lru");
     p.querySelector("#btn-dme-single-reset").onclick = async () => {
@@ -9388,6 +9466,11 @@ async function ensureProfiles(force) {
   // Matches WhatsApp Image 2026-11-18 at 11.24.11 (Aeroflex Figure 18)
   // ====================================================================
     function renderDmeMulti(r, s) {
+    if (!dmeMultiState._hydrated && s) {
+      dmeMultiState._hydrated = true;
+      if (s.tx_ch) dmeMultiState.txBus = s.tx_ch;
+      if (s.rx_ch) dmeMultiState.rxBus = s.rx_ch;
+    }
     const curLine = dmeMultiState.selectedLine || 0;
     const txCh = dmeMultiState.txBus || s.tx_ch || "A";
     const rxCh = dmeMultiState.rxBus || s.rx_ch || "A";
@@ -9447,6 +9530,7 @@ async function ensureProfiles(force) {
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <span class="pill pill-run">BUS TX-${txCh} &bull; RX-${rxCh}</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-refresh" title="Refresh live RX/TX data without resetting settings">↻ Refresh</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-back">&lt; Back to DME Modes</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-lrus">&lt; LRU Select</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-multi-reset" title="Reset all Multi Channel scan frequencies to factory defaults">↺ Reset Defaults</button>
@@ -9766,6 +9850,8 @@ async function ensureProfiles(force) {
     };
 
     // Bottom action buttons
+    const multiRefBtn = p.querySelector("#btn-dme-multi-refresh");
+    if (multiRefBtn) multiRefBtn.onclick = () => refreshLruView(multiRefBtn, (fresh) => patchDmeMultiRx(fresh));
     p.querySelector("#btn-dme-multi-back").onclick = () => navTo("dme_config");
     p.querySelector("#btn-dme-multi-lrus").onclick = () => navTo("avionics_lru");
     p.querySelector("#btn-dme-multi-reset").onclick = async () => {
@@ -9824,6 +9910,12 @@ async function ensureProfiles(force) {
   // ====================================================================
     function renderDmeStandard(r, s) {
     dmeStandardState.lastSnap = s;
+    if (!dmeStandardState._hydrated && s) {
+      dmeStandardState._hydrated = true;
+      if (s.tx_ch) dmeStandardState.txBus = s.tx_ch;
+      if (s.rx_ch) dmeStandardState.rxBus = s.rx_ch;
+      if (s.bit_rate_kbps) dmeStandardState.bitRate = Number(s.bit_rate_kbps);
+    }
     const curSlotIdx = dmeStandardState.activeSlot || 0;
     const txCh = dmeStandardState.txBus || "A";
     const rxCh = dmeStandardState.rxBus || "A";
@@ -9924,6 +10016,7 @@ async function ensureProfiles(force) {
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:nowrap; flex-shrink:0;">
           <span class="pill pill-run" style="white-space:nowrap;">BUS TX-${txCh} &bull; RX-${rxCh}</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-refresh" style="white-space:nowrap;" title="Refresh live RX/TX data without resetting settings">↻ Refresh</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-back" style="white-space:nowrap;">&lt; Back to DME Modes</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-lrus" style="white-space:nowrap;">&lt; LRU Select</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-dme-std-reset" style="white-space:nowrap;" title="Reset all Standard Nav settings to factory defaults">↺ Reset Defaults</button>
@@ -10565,6 +10658,14 @@ async function ensureProfiles(force) {
     };
 
     // Navigation and Action buttons in toolbar
+    const stdRefBtn = p.querySelector("#btn-dme-std-refresh");
+    if (stdRefBtn) {
+      stdRefBtn.onclick = () => refreshLruView(stdRefBtn, (fresh) => {
+        dmeStandardState.lastSnap = fresh;
+        updateTxRowDOM();
+        patchDmeStandardRx(fresh);
+      });
+    }
     p.querySelector("#btn-dme-std-back").onclick = () => selectMode("standard");
     p.querySelector("#btn-dme-std-lrus").onclick = () => navTo("avionics_lru");
     p.querySelector("#btn-dme-std-reset").onclick = async () => {
@@ -10920,6 +11021,7 @@ async function ensureProfiles(force) {
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <button type="button" class="btn btn-sm" id="btn-lru-diag-open" style="display:none;">Open Test Screen →</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-lru-diag-refresh" title="Refresh live ARINC 429 scan">↻ Refresh</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-lru-diag-back">&lt; Back to Avionics LRU</button>
         </div>
       </div>
@@ -11036,6 +11138,21 @@ async function ensureProfiles(force) {
     r.appendChild(p);
 
     // Event bindings
+    const diagRefBtn = p.querySelector("#btn-lru-diag-refresh");
+    if (diagRefBtn) {
+      diagRefBtn.onclick = async () => {
+        diagRefBtn.disabled = true;
+        diagRefBtn.textContent = "↻ Refreshing...";
+        await runLruDiagnostic({ post: true });
+        diagRefBtn.textContent = "✓ Refreshed";
+        diagRefBtn.style.color = "var(--accent, #0d9488)";
+        setTimeout(() => {
+          diagRefBtn.textContent = "↻ Refresh";
+          diagRefBtn.style.color = "";
+          diagRefBtn.disabled = false;
+        }, 700);
+      };
+    }
     p.querySelector("#btn-lru-diag-back").onclick = () => {
       stopLruDiagTimer();
       navTo("avionics_lru");
@@ -11675,7 +11792,8 @@ async function ensureProfiles(force) {
         <div class="panel-title" style="margin-bottom:0.2rem;">755 MMR (Multi-Mode Receiver)</div>
         <p class="muted" style="margin:0; font-size:12px;">Background TX on B (DADS) and C (IRS) stays armed.</p>
       </div>
-      <div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-mmr-refresh" title="Refresh live MMR state">↻ Refresh</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-mmr-back">&lt; Avionics LRU</button>
       </div>
     `;
@@ -11703,6 +11821,8 @@ async function ensureProfiles(force) {
     r.appendChild(p);
 
     const backBtn = toolbar.querySelector("#btn-mmr-back");
+    const mmrRefBtn = toolbar.querySelector("#btn-mmr-refresh");
+    if (mmrRefBtn) mmrRefBtn.onclick = () => refreshLruView(mmrRefBtn);
     if (backBtn) {
       backBtn.addEventListener("click", () => navTo("avionics_lru"));
     }
