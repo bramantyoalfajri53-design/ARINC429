@@ -7692,7 +7692,38 @@ async function ensureProfiles(force) {
   // Dynapro 1780A Infotouch CRT Screens: Single, Multi, Standard Nav
   // ====================================================================
 
-  let dmeSingleState = {
+  const DME_SINGLE_STORAGE_KEY = "ate429_dme_single_ui_v1";
+
+  function loadDmeSingleLocal() {
+    try {
+      const raw = localStorage.getItem(DME_SINGLE_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === "object") ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveDmeSingleLocal() {
+    try {
+      localStorage.setItem(DME_SINGLE_STORAGE_KEY, JSON.stringify({
+        rfLevel: dmeSingleState.rfLevel,
+        replyEff: dmeSingleState.replyEff,
+        replySpeed: dmeSingleState.replySpeed,
+        replyDist: dmeSingleState.replyDist,
+        sqntMode: dmeSingleState.sqntMode,
+        dispChan: dmeSingleState.dispChan,
+        rxDisplayMode: dmeSingleState.rxDisplayMode,
+        mode: dmeSingleState.mode,
+        nav: dmeSingleState.nav,
+        disp: dmeSingleState.disp,
+        ident: dmeSingleState.ident,
+      }));
+    } catch { /* ignore storage quota/private mode */ }
+  }
+
+  let dmeSingleState = Object.assign({
     activeSlot: 0,
     txBus: "A",
     rxBus: "A",
@@ -7716,7 +7747,7 @@ async function ensureProfiles(force) {
     rate: 150,
     pad: "0100001",
     rxDisplayMode: "BCD",
-  };
+  }, loadDmeSingleLocal());
 
   let dmeMultiState = {
     selectedLine: 0,
@@ -9355,15 +9386,17 @@ async function ensureProfiles(force) {
     };
     bindClick("#s-cell-nav", "#s-td-nav", cycleNav);
 
-    // SQ/NT status edits
+    // SQ/NT status edits (persisted in localStorage so Ctrl+Shift+R keeps bench values)
     p.querySelector("#sqnt-cell-dist").onclick = () => {
       showDmeKeypadModal({
         title: "SET RANGE DISTANCE (NM)",
-        value: dmeSingleState.replyDist === "--.-" ? "20.0" : dmeSingleState.replyDist,
+        value: (dmeSingleState.replyDist === "--.-" || dmeSingleState.replyDist === "--.--") ? "20.0" : String(dmeSingleState.replyDist),
         type: "numeric",
         hint: "Simulated DME reply distance",
         onApply: (v) => {
-          dmeSingleState.replyDist = v ? Number(parseFloat(v).toFixed(1)) : "--.-";
+          const parsed = parseFloat(v);
+          dmeSingleState.replyDist = Number.isFinite(parsed) ? Number(parsed.toFixed(1)) : "--.--";
+          saveDmeSingleLocal();
           const el = p.querySelector("#sqnt-cell-dist");
           if (el) el.textContent = dmeSingleState.replyDist;
         },
@@ -9375,7 +9408,9 @@ async function ensureProfiles(force) {
         value: String(dmeSingleState.replySpeed),
         type: "numeric",
         onApply: (v) => {
-          dmeSingleState.replySpeed = parseInt(v, 10) || 0;
+          const parsed = parseInt(v, 10);
+          dmeSingleState.replySpeed = Number.isFinite(parsed) ? parsed : 0;
+          saveDmeSingleLocal();
           const el = p.querySelector("#sqnt-cell-speed");
           if (el) el.textContent = dmeSingleState.replySpeed;
         },
@@ -9388,7 +9423,9 @@ async function ensureProfiles(force) {
         type: "numeric",
         hint: "Reply efficiency percentage (0-100)",
         onApply: (v) => {
-          dmeSingleState.replyEff = Math.min(100, Math.max(0, parseInt(v, 10) || 70));
+          const parsed = parseInt(v, 10);
+          dmeSingleState.replyEff = Math.min(100, Math.max(0, Number.isFinite(parsed) ? parsed : 70));
+          saveDmeSingleLocal();
           const el = p.querySelector("#sqnt-cell-eff");
           if (el) el.textContent = `${dmeSingleState.replyEff} %`;
         },
@@ -9399,9 +9436,11 @@ async function ensureProfiles(force) {
         title: "SET RF LEVEL (dBm)",
         value: String(dmeSingleState.rfLevel),
         type: "numeric",
-        hint: "RF Level in dBm (e.g. -107)",
+        hint: "RF Level in dBm (e.g. -86, -107)",
         onApply: (v) => {
-          dmeSingleState.rfLevel = parseInt(v, 10) || -107;
+          const parsed = parseInt(v, 10);
+          dmeSingleState.rfLevel = Number.isFinite(parsed) ? parsed : -86;
+          saveDmeSingleLocal();
           const el = p.querySelector("#sqnt-cell-rf");
           if (el) el.textContent = `${dmeSingleState.rfLevel} dBm`;
         },
@@ -9424,6 +9463,11 @@ async function ensureProfiles(force) {
         dmeSingleState.ident = "OFF";
         dmeSingleState.pad = "0100001";
         dmeSingleState.rxDisplayMode = "BCD";
+        dmeSingleState.rfLevel = -86;
+        dmeSingleState.replyEff = 70;
+        dmeSingleState.replySpeed = 0;
+        dmeSingleState.replyDist = "--.--";
+        try { localStorage.removeItem(DME_SINGLE_STORAGE_KEY); } catch {}
         const snapIn = await api("/api/arinc/dme/mode", {
           method: "POST",
           body: JSON.stringify({ mode: "single", reset: true }),
