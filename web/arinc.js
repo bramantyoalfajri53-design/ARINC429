@@ -7700,14 +7700,16 @@ async function ensureProfiles(force) {
       if (params.sdi != null) dmeSingleState.sdi = params.sdi;
 
       if (params.index != null) {
-        if (!dmeStandardState.slots[params.index]) dmeStandardState.slots[params.index] = {};
-        const slotCache = dmeStandardState.slots[params.index];
+        const bKey = `${(params.bus || dmeStandardState.txBus || "A").toUpperCase()}:${params.index}`;
+        if (!dmeStandardState.slots[bKey]) dmeStandardState.slots[bKey] = {};
+        const slotCache = dmeStandardState.slots[bKey];
         if (params.freq_mhz != null) slotCache.freq = params.freq_mhz;
         if (params.pad != null) slotCache.pad = params.pad;
         if (params.sdi != null) slotCache.sdi = params.sdi;
         if (params.ssm != null) slotCache.ssm = params.ssm;
         if (params.parity != null) slotCache.parity = params.parity;
         if (params.rate_ms != null) slotCache.rate = params.rate_ms;
+        if (params.label != null) slotCache.label = params.label;
       }
     }
     try {
@@ -9829,25 +9831,28 @@ async function ensureProfiles(force) {
     const stepDir = dmeStandardState.stepDir || "INC";
 
     const getStdSlotData = (slotIdx, bus) => {
-      const b = bus || dmeStandardState.txBus || "A";
+      const b = (bus || dmeStandardState.txBus || "A").toUpperCase();
       const sIdx = slotIdx != null ? slotIdx : (dmeStandardState.activeSlot || 0);
-      const backendSlot = (s && s.tx && s.tx[b] && s.tx[b][sIdx]) || {};
-      const cached = (dmeStandardState.slots && dmeStandardState.slots[sIdx]) || {};
+      const liveSnap = dmeStandardState.lastSnap || snap || s;
+      const backendSlot = (liveSnap && liveSnap.tx && liveSnap.tx[b] && liveSnap.tx[b][sIdx]) || {};
+      const cached = (dmeStandardState.slots && (dmeStandardState.slots[`${b}:${sIdx}`] || dmeStandardState.slots[sIdx])) || {};
 
-      let freq = (backendSlot.eng_value != null && Number.isFinite(Number(backendSlot.eng_value)))
-        ? Number(backendSlot.eng_value)
-        : (cached.freq != null ? cached.freq : 108.00);
-      let sdi = backendSlot.sdi != null ? Number(backendSlot.sdi) : (cached.sdi != null ? cached.sdi : 0);
-      let ssm = backendSlot.ssm || cached.ssm || "NML";
-      let parity = backendSlot.parity || cached.parity || "ODD";
-      let rate = backendSlot.rate_ms || cached.rate || 150;
-      let label_octal = backendSlot.label_octal || cached.label || "035";
+      let freq = (cached.freq != null && Number.isFinite(Number(cached.freq)))
+        ? Number(cached.freq)
+        : ((backendSlot.eng_value != null && Number.isFinite(Number(backendSlot.eng_value))) ? Number(backendSlot.eng_value) : 108.00);
+      let sdi = cached.sdi != null
+        ? Number(cached.sdi)
+        : (backendSlot.sdi != null ? Number(backendSlot.sdi) : 0);
+      let ssm = cached.ssm || backendSlot.ssm || "NML";
+      let parity = cached.parity || backendSlot.par || backendSlot.parity || "ODD";
+      let rate = cached.rate != null ? Number(cached.rate) : (backendSlot.rate_ms || 150);
+      let label_octal = cached.label || backendSlot.label || backendSlot.label_octal || "035";
 
       let pad = "0100001";
-      if (backendSlot.pads && backendSlot.pads !== "-") {
-        pad = backendSlot.pads.padStart(7, "0");
-      } else if (cached.pad) {
-        pad = cached.pad;
+      if (cached.pad && cached.pad !== "-") {
+        pad = String(cached.pad).padStart(7, "0").slice(-7);
+      } else if (backendSlot.pads && backendSlot.pads !== "-") {
+        pad = String(backendSlot.pads).padStart(7, "0").slice(-7);
       }
       return { freq, sdi, ssm, parity, rate, label_octal, pad, enabled: backendSlot.enabled !== false };
     };
@@ -9946,37 +9951,51 @@ async function ensureProfiles(force) {
             </div>
           </div>
 
-          <!-- Table with Editable TX Row + Multi-Row Live RX Words (DME FREQ, DIST BNR, DIST BCD, ID#1, ID#2, etc.) -->
-          <div style="max-height:260px; overflow-y:auto;">
-            <table class="dme-hmi-table dynapro-dme-table">
-              <thead>
-                <tr>
-                  <th style="width:9%;">CHAN</th>
-                  <th style="width:14%;">FUNCT</th>
-                  <th style="width:9%;">LABEL</th>
-                  <th style="width:20%;">DATA</th>
-                  <th style="width:8%;">SDI</th>
-                  <th style="width:14%;">PAD</th>
-                  <th style="width:8%;">SSM</th>
-                  <th style="width:8%;">PAR</th>
-                  <th style="width:10%;">RATE(ms)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <!-- Transmitted Word Row (Editable) -->
-                <tr id="std-tx-row" style="border-bottom:2px solid var(--border,#cbd5e1);">
-                  <td class="clickable-cell" id="std-td-tx-ch"><span class="dme-cell-edit dynapro-cell-edit" id="std-tx-ch-cell">TX-${txCh}</span></td>
-                  <td><span class="dme-cell-edit dynapro-cell-edit">DME FREQ</span></td>
-                  <td class="clickable-cell" id="std-td-label"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "LABEL" ? "cursor-active" : ""}" id="std-label-cell">${curSlot.label_octal}</span></td>
-                  <td class="clickable-cell" id="std-td-data"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "DATA" ? "cursor-active" : ""}" id="std-data-cell" style="font-weight:700;">${renderDataHtml(curSlot.freq, isCurActInit && curFldInit === "DATA", curPosInit)}</span></td>
-                  <td class="clickable-cell" id="std-td-sdi"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SDI" ? "cursor-active" : ""}" id="std-sdi-cell">${renderSdiHtml(curSlot.sdi, isCurActInit && curFldInit === "SDI", curPosInit)}</span></td>
-                  <td class="clickable-cell" id="std-td-pad"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAD" ? "cursor-active" : ""}" id="std-pad-cell" style="font-weight:700;">${renderPadHtml(curSlot.pad, isCurActInit && curFldInit === "PAD", curPosInit)}</span></td>
-                  <td class="clickable-cell" id="std-td-ssm"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SSM" ? "cursor-active" : ""}" id="std-ssm-cell">${renderSsmHtml(curSlot.ssm, isCurActInit && curFldInit === "SSM", curPosInit)}</span></td>
-                  <td class="clickable-cell" id="std-td-par"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAR" ? "cursor-active" : ""}" id="std-par-cell">${curSlot.parity}</span></td>
-                  <td class="clickable-cell" id="std-td-rate"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "RATE" ? "cursor-active" : ""}" id="std-rate-cell">${curSlot.rate}</span></td>
-                </tr>
-              </tbody>
-              <!-- Received Words Rows (Read-Only, Multi-Row Live View) -->
+          <!-- Fixed Header + Editable TX Row (Always visible, never scrolls out of sight) -->
+          <table class="dme-hmi-table dynapro-dme-table" style="margin-bottom:0; table-layout:fixed;">
+            <thead>
+              <tr>
+                <th style="width:9%;">CHAN</th>
+                <th style="width:14%;">FUNCT</th>
+                <th style="width:9%;">LABEL</th>
+                <th style="width:20%;">DATA</th>
+                <th style="width:8%;">SDI</th>
+                <th style="width:14%;">PAD</th>
+                <th style="width:8%;">SSM</th>
+                <th style="width:8%;">PAR</th>
+                <th style="width:10%;">RATE(ms)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Transmitted Word Row (Editable) -->
+              <tr id="std-tx-row" style="border-bottom:2px solid var(--border,#cbd5e1);">
+                <td class="clickable-cell" id="std-td-tx-ch" title="Click to toggle TX-A / TX-B"><span class="dme-cell-edit dynapro-cell-edit" id="std-tx-ch-cell">TX-${txCh}</span></td>
+                <td><span class="dme-cell-edit dynapro-cell-edit">DME FREQ</span></td>
+                <td class="clickable-cell" id="std-td-label" title="Click to edit Octal Label"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "LABEL" ? "cursor-active" : ""}" id="std-label-cell">${curSlot.label_octal}</span></td>
+                <td class="clickable-cell" id="std-td-data" title="Click to edit Frequency (MHz)"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "DATA" ? "cursor-active" : ""}" id="std-data-cell" style="font-weight:700;">${renderDataHtml(curSlot.freq, isCurActInit && curFldInit === "DATA", curPosInit)}</span></td>
+                <td class="clickable-cell" id="std-td-sdi" title="Click to cycle SDI (00–03)"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SDI" ? "cursor-active" : ""}" id="std-sdi-cell">${renderSdiHtml(curSlot.sdi, isCurActInit && curFldInit === "SDI", curPosInit)}</span></td>
+                <td class="clickable-cell" id="std-td-pad" title="Click to edit 7-bit PAD"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAD" ? "cursor-active" : ""}" id="std-pad-cell" style="font-weight:700;">${renderPadHtml(curSlot.pad, isCurActInit && curFldInit === "PAD", curPosInit)}</span></td>
+                <td class="clickable-cell" id="std-td-ssm" title="Click to cycle SSM (NML/NCD/FT/FW)"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "SSM" ? "cursor-active" : ""}" id="std-ssm-cell">${renderSsmHtml(curSlot.ssm, isCurActInit && curFldInit === "SSM", curPosInit)}</span></td>
+                <td class="clickable-cell" id="std-td-par" title="Click to toggle Parity (ODD / EVEN)"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "PAR" ? "cursor-active" : ""}" id="std-par-cell">${curSlot.parity}</span></td>
+                <td class="clickable-cell" id="std-td-rate" title="Click to edit Transmit Rate (ms)"><span class="dme-cell-edit dynapro-cell-edit ${isCurActInit && curFldInit === "RATE" ? "cursor-active" : ""}" id="std-rate-cell">${curSlot.rate}</span></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <!-- Scrollable Received Words Table (Multi-Row Live View) -->
+          <div style="max-height:205px; overflow-y:auto;">
+            <table class="dme-hmi-table dynapro-dme-table" style="margin-top:0; table-layout:fixed;">
+              <colgroup>
+                <col style="width:9%;">
+                <col style="width:14%;">
+                <col style="width:9%;">
+                <col style="width:20%;">
+                <col style="width:8%;">
+                <col style="width:14%;">
+                <col style="width:8%;">
+                <col style="width:8%;">
+                <col style="width:10%;">
+              </colgroup>
               <tbody id="std-rx-rows-body">
                 ${renderDmeStdRxRowsHtml(rxLabs, rxCh, rxIdx)}
               </tbody>
@@ -10125,7 +10144,7 @@ async function ensureProfiles(force) {
       };
 
       if (!dmeStandardState.slots) dmeStandardState.slots = {};
-      dmeStandardState.slots[activeSlot] = {
+      dmeStandardState.slots[`${bus.toUpperCase()}:${activeSlot}`] = {
         freq: merged.freq_mhz,
         sdi: merged.sdi,
         ssm: merged.ssm,
@@ -10136,7 +10155,7 @@ async function ensureProfiles(force) {
       };
 
       updateTxRowDOM();
-      applyDmeSlotHelper(merged);
+      await applyDmeSlotHelper(merged);
     };
 
     const stepActiveField = () => {
@@ -10451,42 +10470,64 @@ async function ensureProfiles(force) {
 
     p.querySelector("#std-td-data").onclick = (e) => {
       const bitSpan = e.target.closest(".dme-cursor-bit");
-      if (bitSpan) {
-        const pIdx = parseInt(bitSpan.getAttribute("data-pos"), 10) || 0;
-        dmeStandardState.cursorActive = true;
-        dmeStandardState.cursorField = "DATA";
-        dmeStandardState.cursorPos = pIdx;
-        updateTxRowDOM();
-      } else {
-        dmeStandardState.cursorActive = true;
-        dmeStandardState.cursorField = "DATA";
-        updateTxRowDOM();
-      }
+      dmeStandardState.cursorActive = true;
+      dmeStandardState.cursorField = "DATA";
+      if (bitSpan) dmeStandardState.cursorPos = parseInt(bitSpan.getAttribute("data-pos"), 10) || 0;
+      updateTxRowDOM();
+      const live = getStdSlotData(dmeStandardState.activeSlot, dmeStandardState.txBus);
+      showDmeKeypadModal({
+        title: "SET DME FREQUENCY (MHz)",
+        value: Number(live.freq).toFixed(2),
+        type: "freq",
+        hint: "Enter frequency 108.00 – 135.95 MHz (e.g. 108.00, 117.90, 134.40)",
+        onApply: (v) => {
+          let num = parseFloat(String(v).replace(",", "."));
+          if (!Number.isFinite(num)) return;
+          num = Math.max(108.00, Math.min(135.95, Math.round(num * 20) / 20));
+          saveCurrentSlot({ freq_mhz: num });
+        },
+      });
     };
 
-    p.querySelector("#std-td-sdi").onclick = (e) => {
-      const bitSpan = e.target.closest(".dme-cursor-bit");
-      const pIdx = bitSpan ? (parseInt(bitSpan.getAttribute("data-pos"), 10) || 0) : 0;
+    p.querySelector("#std-td-sdi").onclick = () => {
       dmeStandardState.cursorActive = true;
       dmeStandardState.cursorField = "SDI";
-      dmeStandardState.cursorPos = pIdx;
-      updateTxRowDOM();
+      dmeStandardState.cursorPos = 0;
+      const live = getStdSlotData(dmeStandardState.activeSlot, dmeStandardState.txBus);
+      const nextSdi = ((Number(live.sdi) || 0) + 1) % 4;
+      saveCurrentSlot({ sdi: nextSdi });
     };
 
     p.querySelector("#std-td-pad").onclick = (e) => {
       const bitSpan = e.target.closest(".dme-cursor-bit");
-      const pIdx = bitSpan ? (parseInt(bitSpan.getAttribute("data-pos"), 10) || 0) : 0;
       dmeStandardState.cursorActive = true;
       dmeStandardState.cursorField = "PAD";
-      dmeStandardState.cursorPos = pIdx;
+      if (bitSpan) dmeStandardState.cursorPos = parseInt(bitSpan.getAttribute("data-pos"), 10) || 0;
       updateTxRowDOM();
+      const live = getStdSlotData(dmeStandardState.activeSlot, dmeStandardState.txBus);
+      showDmeKeypadModal({
+        title: "SET 7-BIT PAD (BINARY)",
+        value: String(live.pad || "0100001").padStart(7, "0").slice(-7),
+        type: "numeric",
+        hint: "7 bits (0/1): e.g. 0000000 (STBY), 0100001 (DF1+DISP), 1100001 (DF1+DISP+IDENT)",
+        onApply: (v) => {
+          const bits = String(v || "").replace(/[^01]/g, "");
+          if (!bits.length) return;
+          const pad7 = bits.padStart(7, "0").slice(-7);
+          saveCurrentSlot({ pad: pad7 });
+        },
+      });
     };
 
     p.querySelector("#std-td-ssm").onclick = () => {
       dmeStandardState.cursorActive = true;
       dmeStandardState.cursorField = "SSM";
       dmeStandardState.cursorPos = 0;
-      updateTxRowDOM();
+      const live = getStdSlotData(dmeStandardState.activeSlot, dmeStandardState.txBus);
+      const ssmList = ["NML", "NCD", "FT", "FW"];
+      const idx = ssmList.indexOf(String(live.ssm || "NML").toUpperCase());
+      const nextSsm = ssmList[(idx + 1) % ssmList.length];
+      saveCurrentSlot({ ssm: nextSsm });
     };
 
     p.querySelector("#std-td-label").onclick = () => {

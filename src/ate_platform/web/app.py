@@ -200,6 +200,7 @@ class ArincDmeModeBody(BaseModel):
 class ArincDmeSlotBody(BaseModel):
     index: int = Field(default=0, ge=0, le=9)
     bus: str = Field(default="A", max_length=1)
+    label: str | None = Field(default=None, max_length=8)
     freq_mhz: float | None = None
     mode: str | None = Field(default=None, max_length=8)
     nav: str | None = Field(default=None, max_length=8)
@@ -840,6 +841,7 @@ def create_app(
             return get_arinc().configure_dme_slot(
                 body.index,
                 bus=body.bus,
+                label=body.label,
                 freq_mhz=body.freq_mhz,
                 mode=body.mode,
                 nav=body.nav,

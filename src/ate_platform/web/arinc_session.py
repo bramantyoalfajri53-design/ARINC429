@@ -1460,6 +1460,7 @@ class ArincSession:
         index: int,
         *,
         bus: str = "A",
+        label: str | None = None,
         freq_mhz: float | None = None,
         mode: str | None = None,
         nav: str | None = None,
@@ -1504,17 +1505,20 @@ class ArincSession:
                 except Exception:
                     pass
 
-            target_ssm = ssm or sl.ssm
-            if target_mode in {"NCD", "FT"}:
-                target_ssm = target_mode
-            elif target_mode == "OFF":
-                target_ssm = "FT"
+            target_ssm = (ssm or sl.ssm or "NML").upper()
+            if mode is not None:
+                if target_mode in {"NCD", "FT"}:
+                    target_ssm = target_mode
+                elif target_mode == "OFF":
+                    target_ssm = "FT"
 
             m_val = DME_MODE_BITS.get(str(target_mode).upper(), 1) & 0x7
             n_val = (DME_NAV_BITS.get(str(target_nav).upper(), 0) & 0x3) << 3
             d_val = (1 if target_disp else 0) << 5
             i_val = (1 if target_ident else 0) << 6
             p_val = m_val | n_val | d_val | i_val
+            if pad is not None and str(pad).strip() and all(c in "01" for c in str(pad).strip()):
+                p_val = int(str(pad).strip().zfill(7)[-7:], 2) & 0x7F
             clean_pad = format(p_val, "07b")
 
             payload: dict[str, Any] = {
@@ -1528,14 +1532,40 @@ class ArincSession:
                 "ssm": target_ssm,
             }
             self._fill_slot_from_spec(bus, int(index), spec, payload, enabled=sl.enabled if enabled is None else enabled)
-            if sdi is not None:
-                self.tx[bus][int(index)].sdi = int(sdi)
-            if target_ssm:
-                self.tx[bus][int(index)].ssm = target_ssm
+            out_sl = self.tx[bus][int(index)]
+            # Explicitly patch 7-bit PAD, custom octal label, SDI, SSM, and ODD/EVEN parity onto raw word
+            raw = int(out_sl.raw) & 0xFFFFFFFF
+            raw = (raw & ~(0x7F << 10)) | ((p_val & 0x7F) << 10)
+            target_sdi = int(out_sl.sdi if sdi is None else sdi) & 0x3
+            raw = (raw & ~(0x3 << 8)) | (target_sdi << 8)
+            ssm_map = {"NML": 0, "PLS": 0, "NCD": 1, "FT": 2, "FW": 3, "FAIL": 3}
+            ssm_bits = ssm_map.get(target_ssm, 0)
+            raw = (raw & ~(0x3 << 29)) | ((ssm_bits & 0x3) << 29)
+            if label is not None and str(label).strip():
+                lbl_str = str(label).strip().zfill(3)[-3:]
+                try:
+                    lbl_int = parse_label(lbl_str)
+                    raw = (raw & ~0xFF) | (lbl_int & 0xFF)
+                    out_sl.label_octal = lbl_str
+                    lbl_spec = lookup_label(lbl_str)
+                    if lbl_spec and lbl_spec.funct:
+                        out_sl.funct = lbl_spec.funct
+                except Exception:
+                    pass
+            par_str = str(parity or "ODD").strip().upper()
+            want_odd = par_str != "EVEN"
+            low31 = raw & 0x7FFFFFFF
+            ones = bin(low31).count("1")
+            want_p = ((ones & 1) == 0) if want_odd else ((ones & 1) == 1)
+            out_sl.raw = (low31 | ((1 if want_p else 0) << 31)) & 0xFFFFFFFF
+            out_sl.data19 = (out_sl.raw >> 10) & DATA_MASK19
+            out_sl.pads = clean_pad
+            out_sl.sdi = target_sdi
+            out_sl.ssm = target_ssm
             if freq_mhz is not None:
-                self.tx[bus][int(index)].eng_value = float(freq_mhz)
-            self.tx[bus][int(index)].rate_ms = rate_ms
-            self.tx[bus][int(index)].parity = parity.upper()
+                out_sl.eng_value = float(freq_mhz)
+            out_sl.rate_ms = int(rate_ms)
+            out_sl.parity = "EVEN" if not want_odd else "ODD"
             self.dme_line = int(index)
             return self._snapshot_locked()
 
