@@ -1507,10 +1507,14 @@ class ArincSession:
 
             target_ssm = (ssm or sl.ssm or "NML").upper()
             if mode is not None:
-                if target_mode in {"NCD", "FT"}:
-                    target_ssm = target_mode
-                elif target_mode == "OFF":
+                tm_u = str(target_mode).upper()
+                if tm_u in {"NCD", "FT"}:
+                    target_ssm = tm_u
+                elif tm_u == "OFF":
                     target_ssm = "FT"
+                elif ssm is None:
+                    # Returning to normal operating modes (DF1..DF5, STBY, SCAN, UND) must restore SSM = NML (00)
+                    target_ssm = "NML"
 
             m_val = DME_MODE_BITS.get(str(target_mode).upper(), 1) & 0x7
             n_val = (DME_NAV_BITS.get(str(target_nav).upper(), 0) & 0x3) << 3

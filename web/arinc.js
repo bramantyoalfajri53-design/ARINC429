@@ -7787,6 +7787,7 @@ async function ensureProfiles(force) {
       if (params.ident != null) dmeSingleState.ident = params.ident ? "ON" : "OFF";
       if (params.pad != null) dmeSingleState.pad = params.pad;
       if (params.sdi != null) dmeSingleState.sdi = params.sdi;
+      saveDmeSingleLocal();
 
       if (params.index != null) {
         const bKey = `${(params.bus || dmeStandardState.txBus || "A").toUpperCase()}:${params.index}`;
@@ -8609,6 +8610,16 @@ async function ensureProfiles(force) {
         dmeSingleState.pad = p7;
         dmeSingleState.ident = p7[0] === "1" ? "ON" : "OFF";
         dmeSingleState.disp = p7[1] === "1" ? "ON" : "OFF";
+        const mBits = parseInt(p7.slice(4, 7), 2);
+        const ssmLive = String(s0.ssm || "NML").toUpperCase();
+        const bitToMode = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"];
+        if (ssmLive === "NCD") {
+          dmeSingleState.mode = "NCD";
+        } else if (ssmLive === "FT") {
+          dmeSingleState.mode = mBits === 0 ? "OFF" : "FT";
+        } else {
+          dmeSingleState.mode = bitToMode[mBits] || "DF1";
+        }
       }
     }
     const txCh = dmeSingleState.txBus || s.tx_ch || "A";
@@ -8848,10 +8859,12 @@ async function ensureProfiles(force) {
         mh.classList.add("momentary-press");
         setTimeout(() => mh.classList.remove("momentary-press"), 150);
       }
+      const nextSsm = nextMode === "NCD" ? "NCD" : ((nextMode === "FT" || nextMode === "OFF") ? "FT" : "NML");
       applyDmeSlotHelper({
         index: 0,
         bus: txCh,
         mode: nextMode,
+        ssm: nextSsm,
         freq_mhz: freqVal,
         pad: dmeSingleState.pad,
         disp: dmeSingleState.disp === "ON",
@@ -8878,10 +8891,12 @@ async function ensureProfiles(force) {
         ah.classList.add("momentary-press");
         setTimeout(() => ah.classList.remove("momentary-press"), 150);
       }
+      const nextSsm = nextMode === "NCD" ? "NCD" : ((nextMode === "FT" || nextMode === "OFF") ? "FT" : "NML");
       applyDmeSlotHelper({
         index: 0,
         bus: txCh,
         mode: nextMode,
+        ssm: nextSsm,
         freq_mhz: freqVal,
         pad: dmeSingleState.pad,
         disp: dmeSingleState.disp === "ON",
