@@ -508,7 +508,9 @@ def decode_dme_distance_202(word: int) -> dict[str, Any]:
     
     mem = "ON" if ((w >> 10) & 1) else "OFF"
     bf = "F" if ((w >> 11) & 1) else "B"
-    counts = (w >> 12) & 0xFFFF
+    # Bits 13-29 (17 bits): Signed 2's complement BNR (Bit 29 = Sign, LSB = 1/128 NM = 0.0078125 NM)
+    raw17 = (w >> 12) & 0x1FFFF
+    counts = (raw17 - 0x20000) if (raw17 & 0x10000) else raw17
     dist_nm = round(float(counts) * 0.0078125, 2)
         
     parity_odd = word_parity_odd(w)

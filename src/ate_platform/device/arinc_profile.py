@@ -745,10 +745,11 @@ def decode_label(spec: LabelSpec, word: int) -> dict[str, Any]:
             text = f"{eng_value:g} {units}".strip()
 
     if spec.label_octal == "202":
-        # ARINC 709 DME BNR Distance: bit 11 = MEM, bit 12 = B/F, bits 13-28 = 16-bit magnitude (LSB = 1/128 NM = 0.0078125 NM)
+        # ARINC 709 DME BNR Distance: bit 11 = MEM, bit 12 = B/F, bits 13-29 = signed 2's complement BNR (LSB = 1/128 NM)
         mem = "ON" if ((w >> 10) & 1) else "OFF"
         bf = "F" if ((w >> 11) & 1) else "B"
-        counts = (w >> 12) & 0xFFFF
+        raw17 = (w >> 12) & 0x1FFFF
+        counts = (raw17 - 0x20000) if (raw17 & 0x10000) else raw17
         dist_nm = round(float(counts) * 0.0078125, 2)
         eng_value = dist_nm
         text = f"{dist_nm:.2f} NM"
