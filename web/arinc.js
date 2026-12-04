@@ -1629,6 +1629,11 @@ function syncCfdsFromResponse(res, s, fromPoll = false) {
   if (res.last_tx_command !== undefined) cfdsState.lastTxCommand = res.last_tx_command;
   if (res.flight_phase_mode) cfdsState.flightPhase = res.flight_phase_mode;
   if (res.selected_lru) cfdsState.selectedLru = res.selected_lru;
+  if (res.tx_params) cfdsState.txParams = { ...cfdsState.txParams, ...res.tx_params };
+  if (res.aircraft_config) cfdsState.aircraftConfig = { ...cfdsState.aircraftConfig, ...res.aircraft_config };
+  if (res.current_slide && (!fromPoll || Date.now() >= (cfdsState.slideGuardUntil || 0))) {
+    cfdsState.currentSlide = res.current_slide;
+  }
 }
 
 function renderMcduScreenRows(screenEl, lines, hasData) {
@@ -1657,6 +1662,7 @@ function renderMcduScreenRows(screenEl, lines, hasData) {
 
 async function switchCfdsSlide(slide, r, s) {
   cfdsState.currentSlide = slide;
+  cfdsState.slideGuardUntil = Date.now() + 700;
   const isOpModeSlide = ["normal_0018", "menu_0018", "normal_0048", "interactive_0048", "discrete_0048"].includes(slide);
   try {
     const endpoint = isOpModeSlide ? "/api/arinc/cfds/op-mode" : "/api/arinc/cfds/slide";
