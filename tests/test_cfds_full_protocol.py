@@ -660,4 +660,21 @@ def test_cfds_real_collins_dme900_abd0018_rts_cts_menu_page():
     # After EOT, TX-A[0] drops CTS ready bit so LRU stops repeating the burst
     assert sess.tx["A"][0].raw == 0x93009097
 
+    # 3. When D6 MAINTENANCE MODE jumper is unplugged, DME-900 sends Normal Nav (035) & Normal Fault (0x026C8BEE):
+    # Menu Mode must immediately clear & re-arm ENQ (0x05009097) instead of keeping stale menu or showing fault text.
+    sess.ingest_rx_word("A", 0x0200001D)  # Label 035 DME FREQ
+    st_open = sess.get_cfds_state()
+    assert st_open["has_data"] is False
+    assert all(ln.strip() == "" for ln in st_open["lines"])
+    assert sess.tx["A"][0].raw == 0x05009097
+
+    # Normal Mode fault packet (STX packet_type 0x6C 'l') must NOT appear on Menu Mode MCDU display
+    sess.ingest_rx_word("A", 0x026C8BEE)
+    sess.ingest_rx_word("A", 0x333231EE)  # "123"
+    sess.ingest_rx_word("A", 0x040000EE)  # EOT
+    st_fault = sess.get_cfds_state()
+    assert st_fault["has_data"] is False
+    assert any("123" in m["text"] for m in st_fault["normal_messages"])
+
+
 

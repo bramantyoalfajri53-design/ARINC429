@@ -824,6 +824,7 @@ class CfdsProtocolManager:
         # Live hardware RX framing & peer telemetry
         self._rx_frame_active: bool = False
         self._rx_frame_buf: list[str] = []
+        self._rx_frame_pkt_type: int = 0
         self._rx_mcdu_row: int = 0
         self._rx_expect_line_hdr: bool = False
         self._rx_line_mode: bool = False
@@ -935,11 +936,20 @@ class CfdsProtocolManager:
             self.current_slide = s
 
             # In simulation mode: entering Menu or Interactive mode auto-loads simulated menu via Label 356
-            if s in ("menu_0018", "interactive_0048") and self.simulation_mode:
-                if self.selected_lru.get("code") == "009":
-                    self.load_dme_screen(self.dme_current_screen or "root")
+            if s in ("menu_0018", "interactive_0048"):
+                if self.simulation_mode:
+                    if self.selected_lru.get("code") == "009":
+                        self.load_dme_screen(self.dme_current_screen or "root")
+                    else:
+                        self.load_generic_lru_screen(self.generic_current_screen or "root")
                 else:
-                    self.load_generic_lru_screen(self.generic_current_screen or "root")
+                    # Hardware mode: clear any stale cached menu page until live LRU handshake completes
+                    self.mcdu_lines = ["" for _ in range(14)]
+                    self.mcdu_has_data = False
+                    self.mcdu_status = "WAITING FOR LRU MENU DATA (LABEL 356)..."
+                    self._rx_page_lines = ["" for _ in range(14)]
+                    self._rx_page_dirty = False
+                    self._rx_line_mode = False
             return self.get_state()
 
     def apply_sim_mode(self, enabled: bool) -> dict[str, Any]:
@@ -1396,6 +1406,20 @@ class CfdsProtocolManager:
                 "ts": ts,
             }
 
+            # 0. In hardware Menu/Interactive Mode, if DME-900 broadcasts Normal Nav labels (035/201/202/246/247),
+            # the LRU is in Normal Mode (e.g. D6 MAINTENANCE MODE jumper unplugged) — clear stale menu & re-arm ENQ.
+            slide_now = str(self.current_slide).lower()
+            in_hw_menu = (not self.simulation_mode) and slide_now in ("menu_0018", "interactive_0048")
+            if in_hw_menu and self.selected_lru.get("code") == "009" and lbl in ("035", "201", "202", "246", "247"):
+                if self.mcdu_has_data or any(ln.strip() for ln in self.mcdu_lines):
+                    self.mcdu_lines = ["" for _ in range(14)]
+                    self.mcdu_has_data = False
+                    self._rx_page_lines = ["" for _ in range(14)]
+                    self._rx_line_mode = False
+                self.mcdu_status = "WAITING FOR LRU MENU DATA (LABEL 356)..."
+                self._pending_tx_cmd = (0x05, False)
+                return False
+
             # 1. Label 356 ISO #5 Maintenance / MCDU Characters (hardware 8-bit framing OR 7-bit packed)
             if lbl == "356":
                 self.rx_356_trace.append(f"0x{w:08X}")
@@ -1411,7 +1435,7 @@ class CfdsProtocolManager:
 
                 if kind == "rts":
                     # ABD0018 DC2 (RTS): LRU is ready to send an MCDU page — immediately answer with CTS (DC3, rdy=1)
-                    if not self.simulation_mode and str(self.current_slide).lower() in ("menu_0018", "interactive_0048"):
+                    if in_hw_menu:
                         self._rx_page_lines = ["" for _ in range(14)]
                         self._rx_page_dirty = True
                         self._rx_line_mode = False
@@ -1422,7 +1446,15 @@ class CfdsProtocolManager:
                 if kind == "stx":
                     self._rx_frame_active = True
                     self._rx_frame_buf = []
+                    self._rx_frame_pkt_type = int(pkt.get("packet_type", 0))
                     self._rx_expect_line_hdr = True
+                    # Packet type 0x6C ('l') is an ABD0018 Normal Mode fault message, NOT a Menu page
+                    if in_hw_menu and self._rx_frame_pkt_type == 0x6C:
+                        self.mcdu_lines = ["" for _ in range(14)]
+                        self.mcdu_has_data = False
+                        self._rx_line_mode = False
+                        self.mcdu_status = "WAITING FOR LRU MENU DATA (LABEL 356)..."
+                        self._pending_tx_cmd = (0x05, False)
                     return True
 
                 if kind == "line_hdr":
@@ -1442,23 +1474,24 @@ class CfdsProtocolManager:
                         self.mcdu_has_data = any(bool(ln.strip()) for ln in self.mcdu_lines)
                         title = next((ln.strip() for ln in self.mcdu_lines if ln.strip()), "MENU")
                         self.mcdu_status = f"LIVE MENU RX: {title[:28]} (LABEL 356)"
-                        if not self.simulation_mode and str(self.current_slide).lower() in ("menu_0018", "interactive_0048"):
+                        if in_hw_menu:
                             # Stop repeating CTS (0x13 rdy=1) so LRU doesn't loop forever; send CTS busy / idle
                             self._pending_tx_cmd = (0x13, False)
                     elif self._rx_frame_buf:
                         block_text = "".join(self._rx_frame_buf).strip()
                         if block_text:
-                            self.mcdu_has_data = True
                             msg = f"[{ts}] {self.selected_lru['short']} {self.flight_phase_mode}: {block_text}"
                             self.normal_messages.append({"text": msg, "chars": block_text, "ts": ts})
                             if len(self.normal_messages) > 100:
                                 self.normal_messages = self.normal_messages[-100:]
-                            # Write framed message lines into MCDU screen
-                            self.mcdu_lines = ["" for _ in range(14)]
-                            self._rx_mcdu_row = 0
-                            for ch in block_text:
-                                self._write_mcdu_char(ch)
-                            self.mcdu_status = f"LIVE LBL 356: {block_text[:32]}"
+                            # Do NOT display Normal Mode fault packets (0x6C 'l') on the Menu Mode MCDU screen
+                            if not (in_hw_menu and self._rx_frame_pkt_type == 0x6C):
+                                self.mcdu_has_data = True
+                                self.mcdu_lines = ["" for _ in range(14)]
+                                self._rx_mcdu_row = 0
+                                for ch in block_text:
+                                    self._write_mcdu_char(ch)
+                                self.mcdu_status = f"LIVE LBL 356: {block_text[:32]}"
                     self._rx_frame_active = False
                     self._rx_expect_line_hdr = False
                     self._rx_frame_buf = []
@@ -1486,6 +1519,9 @@ class CfdsProtocolManager:
 
                     if self._rx_frame_active:
                         self._rx_frame_buf.append(chars)
+                        # Keep Normal Mode 0x6C ('l') fault strings out of Menu Mode MCDU display
+                        if in_hw_menu and self._rx_frame_pkt_type == 0x6C:
+                            return True
                         self.mcdu_has_data = True
                         for ch in chars:
                             self._write_mcdu_char(ch)
