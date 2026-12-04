@@ -170,6 +170,9 @@ LRU_SIGNATURES: list[dict[str, Any]] = [
 def decode_label377_equipment_id(raw_word: int) -> str | None:
     """Extract 3-hex-digit ARINC 429 Label 377 Equipment ID from a 32-bit word."""
     w = int(raw_word) & 0xFFFFFFFF
+    # Reject stuck/floating/shorted bus garbage (all-0s or all-1s)
+    if w in (0x00000000, 0xFFFFFFFF):
+        return None
     # Standard ARINC 429 bits 11..22 (data19 low 12 bits)
     eq_std = f"{(w >> 10) & 0xFFF:03X}"
     if eq_std in EQUIPMENT_ID_377_MAP:
@@ -178,7 +181,7 @@ def decode_label377_equipment_id(raw_word: int) -> str | None:
     eq_alt = f"{(w >> 12) & 0xFFF:03X}"
     if eq_alt in EQUIPMENT_ID_377_MAP:
         return eq_alt
-    if ((w >> 10) & 0xFFF) != 0:
+    if ((w >> 10) & 0xFFF) != 0 and eq_std != "FFF":
         return eq_std
     return None
 
@@ -212,15 +215,18 @@ def detect_connected_lrus(
     eq_id_377: str | None = None
 
     for item in observed_labels:
+        raw_val = item.get("raw")
+        if raw_val is not None and (int(raw_val) & 0xFFFFFFFF) in (0x00000000, 0xFFFFFFFF):
+            continue
         lbl = str(item.get("label") or "").strip().zfill(3)
         if not lbl or lbl == "000":
             continue
         label_set.add(lbl)
         bus = str(item.get("bus") or "A").upper()
         buses_by_label.setdefault(lbl, set()).add(bus)
-        if lbl == "377" and item.get("raw") is not None:
-            decoded_eq = decode_label377_equipment_id(int(item["raw"]))
-            if decoded_eq:
+        if lbl == "377" and raw_val is not None:
+            decoded_eq = decode_label377_equipment_id(int(raw_val))
+            if decoded_eq and (eq_id_377 is None or decoded_eq in EQUIPMENT_ID_377_MAP):
                 eq_id_377 = decoded_eq
 
     candidates: list[dict[str, Any]] = []
