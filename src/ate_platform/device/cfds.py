@@ -339,36 +339,77 @@ def _encode_cfds_word(
     return (low31 | ((1 if want_par else 0) << 31)) & 0xFFFFFFFF
 
 
-def decode_label356_word(raw_word: int) -> dict[str, Any]:
+def decode_label356_word(
+    raw_word: int,
+    *,
+    hardware_8bit: bool = False,
+    expect_line_hdr: bool = False,
+) -> dict[str, Any]:
     """Decode one ARINC 429 Label 356 word (supports both 8-bit hardware framing & 7-bit packed sim).
 
-    Per Aeroflex JcAIR T1200B Manual Page 1-4-100:
+    Per Aeroflex JcAIR T1200B Manual Page 1-4-100 & Airbus ABD0018:
     - Real hardware ISO #5 words place 3 x 7-bit ASCII bytes on 8-bit boundaries:
       Char 1: bits 9..15  ((raw >> 8) & 0x7F)
       Char 2: bits 17..23 ((raw >> 16) & 0x7F)
       Char 3: bits 25..31 ((raw >> 24) & 0x7F; bit 32 is odd parity)
-    - Framing words: STX (high byte 0x02, e.g. 0x02720A) and EOT (high byte 0x04, e.g. 0x040000).
+    - Control words:
+      * RTS (DC2): high byte 0x12 (e.g. 0x920063EE -> word_count=0x63)
+      * STX:       high byte 0x02 (e.g. 0x828A06EE or 0x026C8BEE)
+      * EOT:       high byte 0x04 with b1=0, b2=0 (0x040000EE)
+      * ETX/ACK/NAK: high byte 0x03 / 0x06 / 0x15 with b1=0, b2=0
+    - MCDU Menu Line Header (word immediately after STX in ABD0018 menu packets, e.g. 0x019D01EE):
+      * raw_b2 low nibble = 1-based line (1..14), b1 = 1-based column (1..24), b3 = attribute
     - 7-bit packed words (bits 11..17, 18..24, 25..31 with SDI=00) are also supported seamlessly.
     """
     w = int(raw_word) & 0xFFFFFFFF
-    b1 = (w >> 8) & 0x7F
-    b2 = (w >> 16) & 0x7F
+    raw_b1 = (w >> 8) & 0xFF
+    raw_b2 = (w >> 16) & 0xFF
+    b1 = raw_b1 & 0x7F
+    b2 = raw_b2 & 0x7F
     b3 = (w >> 24) & 0x7F
 
-    # 1. Detect real hardware STX / EOT framing words
+    # 1. Detect real hardware ABD0018 control / framing words
+    if b3 == 0x12 and b2 == 0x00 and b1 > 0:
+        return {"kind": "rts", "word_count": b1, "packet_type": b2, "text": ""}
     if b3 == 0x02 and (b1 > 0 or b2 > 0):
-        return {"kind": "stx", "packet_type": b2, "word_count": b1, "text": ""}
+        return {"kind": "stx", "packet_type": b2, "raw_b2": raw_b2, "word_count": b1, "text": ""}
     if b3 == 0x04 and b1 == 0 and b2 == 0:
         return {"kind": "eot", "text": ""}
+    if b3 == 0x03 and b1 == 0 and b2 == 0:
+        return {"kind": "etx", "text": ""}
+    if b3 == 0x06 and b1 == 0 and b2 == 0:
+        return {"kind": "ack", "text": ""}
+    if b3 == 0x15 and b1 == 0 and b2 == 0:
+        return {"kind": "nak", "text": ""}
 
-    # 2. Compare 8-bit aligned (hardware) vs 7-bit packed (internal sim / unit tests)
+    def _is_text_byte(v: int) -> bool:
+        return (32 <= v <= 126) or v in (0x0A, 0x0D)
+
+    # 2. Inside a real hardware STX frame, strictly use 8-bit ISO #5 framing (never corrupt via 7-bit sim fallback)
+    if hardware_8bit:
+        # Check for ABD0018 MCDU line-position header immediately after STX
+        # (e.g., 0x01F101EE line 1, 0x817201EE line 2, ..., 0x019D01EE line 13:
+        #  b3 <= 0x1F (attr), b1 in 1..24 (start col), raw_b2 & 0x0F in 1..14 (line #))
+        line_num = raw_b2 & 0x0F
+        if expect_line_hdr and (b3 <= 0x1F) and (1 <= line_num <= 14) and (0 <= b1 <= 24):
+            return {
+                "kind": "line_hdr",
+                "line": line_num,
+                "col": max(1, b1),
+                "attr": b3,
+                "raw_b2": raw_b2,
+                "text": "",
+            }
+        chars_8 = [chr(v) for v in (b1, b2, b3) if _is_text_byte(v)]
+        if chars_8:
+            return {"kind": "data", "text": "".join(chars_8)}
+        return {"kind": "empty", "text": ""}
+
+    # 3. Standalone word: compare 8-bit aligned (hardware) vs 7-bit packed (internal sim / unit tests)
     c1_7 = (w >> 10) & 0x7F
     c2_7 = (w >> 17) & 0x7F
     c3_7 = (w >> 24) & 0x7F
     sdi_zero = ((w >> 8) & 0x3) == 0
-
-    def _is_text_byte(v: int) -> bool:
-        return (32 <= v <= 126) or v in (0x0A, 0x0D)
 
     p8_all = all(32 <= v <= 126 for v in (b1, b2, b3))
     p7_all = sdi_zero and all(32 <= v <= 126 for v in (c1_7, c2_7, c3_7))
@@ -379,7 +420,6 @@ def decode_label356_word(raw_word: int) -> dict[str, Any]:
     if p7_all and not p8_all:
         return {"kind": "data", "text": chr(c1_7) + chr(c2_7) + chr(c3_7)}
     if p8_all:
-        # Both happen to look printable (rare, e.g. spaces 0x20); check hardware space pattern 0x202020
         if (b1, b2, b3) == (0x20, 0x20, 0x20):
             return {"kind": "data", "text": "   "}
         return {"kind": "data", "text": chr(c1_7) + chr(c2_7) + chr(c3_7)}
@@ -785,6 +825,14 @@ class CfdsProtocolManager:
         self._rx_frame_active: bool = False
         self._rx_frame_buf: list[str] = []
         self._rx_mcdu_row: int = 0
+        self._rx_expect_line_hdr: bool = False
+        self._rx_line_mode: bool = False
+        self._rx_line_idx: int = 0
+        self._rx_col_idx: int = 0
+        self._rx_page_dirty: bool = False
+        self._rx_page_lines: list[str] = ["" for _ in range(14)]
+        self.rx_356_trace: list[str] = []
+        self._pending_tx_cmd: tuple[int, bool] | None = None
         self.rx_bus_labels: dict[str, dict[str, Any]] = {}
         self.rx_peer_227: dict[str, Any] | None = None
         self.rx_total_count: int = 0
@@ -825,6 +873,7 @@ class CfdsProtocolManager:
                 "rx_bus_labels": dict(self.rx_bus_labels),
                 "rx_peer_227": dict(self.rx_peer_227) if self.rx_peer_227 else None,
                 "rx_total_count": self.rx_total_count,
+                "rx_356_trace": list(self.rx_356_trace[-256:]),
             }
 
     def select_lru(self, code: str, name: str | None = None, short: str | None = None) -> dict[str, Any]:
@@ -1349,14 +1398,54 @@ class CfdsProtocolManager:
 
             # 1. Label 356 ISO #5 Maintenance / MCDU Characters (hardware 8-bit framing OR 7-bit packed)
             if lbl == "356":
-                pkt = decode_label356_word(w)
+                self.rx_356_trace.append(f"0x{w:08X}")
+                if len(self.rx_356_trace) > 300:
+                    self.rx_356_trace = self.rx_356_trace[-300:]
+
+                pkt = decode_label356_word(
+                    w,
+                    hardware_8bit=self._rx_frame_active,
+                    expect_line_hdr=self._rx_expect_line_hdr,
+                )
                 kind = pkt.get("kind")
+
+                if kind == "rts":
+                    # ABD0018 DC2 (RTS): LRU is ready to send an MCDU page — immediately answer with CTS (DC3, rdy=1)
+                    if not self.simulation_mode and str(self.current_slide).lower() in ("menu_0018", "interactive_0048"):
+                        self._rx_page_lines = ["" for _ in range(14)]
+                        self._rx_page_dirty = True
+                        self._rx_line_mode = False
+                        self._pending_tx_cmd = (0x13, True)
+                        self.mcdu_status = f"HANDSHAKE: LRU RTS ({pkt.get('word_count', 0)} WORDS) -> SENDING CTS..."
+                    return True
+
                 if kind == "stx":
                     self._rx_frame_active = True
                     self._rx_frame_buf = []
+                    self._rx_expect_line_hdr = True
                     return True
+
+                if kind == "line_hdr":
+                    self._rx_expect_line_hdr = False
+                    self._rx_line_mode = True
+                    self._rx_line_idx = max(0, min(13, int(pkt.get("line", 1)) - 1))
+                    self._rx_col_idx = max(0, min(23, int(pkt.get("col", 1)) - 1))
+                    if self._rx_page_dirty:
+                        self._rx_page_lines = ["" for _ in range(14)]
+                        self._rx_page_dirty = False
+                    return True
+
                 if kind == "eot":
-                    if self._rx_frame_buf:
+                    if self._rx_line_mode:
+                        # Commit complete ABD0018 multi-line MCDU page
+                        self.mcdu_lines = [ln.ljust(24)[:24] for ln in self._rx_page_lines]
+                        self.mcdu_has_data = any(bool(ln.strip()) for ln in self.mcdu_lines)
+                        title = next((ln.strip() for ln in self.mcdu_lines if ln.strip()), "MENU")
+                        self.mcdu_status = f"LIVE MENU RX: {title[:28]} (LABEL 356)"
+                        if not self.simulation_mode and str(self.current_slide).lower() in ("menu_0018", "interactive_0048"):
+                            # Stop repeating CTS (0x13 rdy=1) so LRU doesn't loop forever; send CTS busy / idle
+                            self._pending_tx_cmd = (0x13, False)
+                    elif self._rx_frame_buf:
                         block_text = "".join(self._rx_frame_buf).strip()
                         if block_text:
                             self.mcdu_has_data = True
@@ -1371,14 +1460,32 @@ class CfdsProtocolManager:
                                 self._write_mcdu_char(ch)
                             self.mcdu_status = f"LIVE LBL 356: {block_text[:32]}"
                     self._rx_frame_active = False
+                    self._rx_expect_line_hdr = False
                     self._rx_frame_buf = []
                     return True
 
+                if kind in ("etx", "ack", "nak"):
+                    self._rx_frame_active = False
+                    self._rx_expect_line_hdr = False
+                    return True
+
+                self._rx_expect_line_hdr = False
                 chars = str(pkt.get("text") or "")
                 if chars:
+                    if self._rx_frame_active and self._rx_line_mode:
+                        row_idx = self._rx_line_idx
+                        row_chars = list(self._rx_page_lines[row_idx].ljust(24)[:24])
+                        for ch in chars:
+                            if 0 <= self._rx_col_idx < 24:
+                                row_chars[self._rx_col_idx] = ch
+                                self._rx_col_idx += 1
+                        self._rx_page_lines[row_idx] = "".join(row_chars)
+                        self.mcdu_lines = [ln.ljust(24)[:24] for ln in self._rx_page_lines]
+                        self.mcdu_has_data = True
+                        return True
+
                     if self._rx_frame_active:
                         self._rx_frame_buf.append(chars)
-                        # Also reflect live incoming data immediately in MCDU & status
                         self.mcdu_has_data = True
                         for ch in chars:
                             self._write_mcdu_char(ch)
@@ -1495,12 +1602,14 @@ class CfdsProtocolManager:
             self.discrete_has_data = False
             self.discrete_fields = dict(DEFAULT_DISCRETE_FIELDS)
 
-            cmd_code = 0x11 if slide in ("menu_0018", "interactive_0048") else 0x01
+            cmd_code = 0x05 if slide in ("menu_0018", "interactive_0048") else (
+                0x11 if self.flight_phase_mode == "AIR" else 0x00
+            )
             raw_word, hex_str = encode_label227_word(
                 equipment_code=eq,
                 command_code=cmd_code,
                 sdi=0,
-                ready=True,
+                ready=False,
                 bit12=False,
             )
             self.last_tx_command = {

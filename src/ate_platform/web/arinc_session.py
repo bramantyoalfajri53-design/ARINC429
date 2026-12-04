@@ -58,7 +58,7 @@ from ate_platform.device.arinc_profile import (
 )
 from ate_platform.device.label_dict import decode_received, format_display, library_catalog, lookup_label
 from ate_platform.device.vhf900_align import Vhf900AlignManager
-from ate_platform.device.cfds import CfdsProtocolManager, encode_cfds_tx_bundle
+from ate_platform.device.cfds import CfdsProtocolManager, encode_cfds_tx_bundle, encode_label227_word
 from ate_platform.device.cmc import CmcProtocolManager, encode_cmc_label227, encode_cmc_transmit_words
 from ate_platform.device.lru_detect import detect_connected_lrus
 from ate_platform.paths import REPO_ROOT, force_simulation
@@ -1064,6 +1064,11 @@ class ArincSession:
         if hasattr(self, "cfds") and (self.cfds.active or self.app_mode == "cfds"):
             try:
                 self.cfds.ingest_rx_word(hit.raw, hit.label_octal)
+                pending = getattr(self.cfds, "_pending_tx_cmd", None)
+                if pending is not None:
+                    self.cfds._pending_tx_cmd = None
+                    p_cmd, p_ready = pending
+                    self._update_cfds_label227_inplace_locked(int(p_cmd), bool(p_ready))
             except Exception:
                 pass
         if hasattr(self, "cmc"):
@@ -2596,7 +2601,7 @@ class ArincSession:
         self.channel[tx_bus].bit_rate_kbps = rate_kbps
         self.channel[tx_bus].tx_enable = True
 
-        # Determine Label 227 command code & ready bit
+        # Determine Label 227 command code & ready bit (ABD0018 / JcAIR T1200B Manual p. 1-4-98)
         slide = str(self.cfds.current_slide or "menu").lower()
         if command_code is None:
             if slide in ("menu_0018", "interactive_0048"):
@@ -2604,11 +2609,11 @@ class ArincSession:
                 if last_cmd.get("equipment_code") == eq and "wire_command_code" in last_cmd:
                     command_code = int(last_cmd["wire_command_code"])
                 else:
-                    command_code = 0x11
+                    command_code = 0x05  # ABD0018 ENQ -> LRU replies DC2 (RTS) -> we reply DC3 (CTS rdy=1)
                 if ready is None:
-                    ready = True
+                    ready = False
             elif slide in ("normal_0018", "normal_0048"):
-                command_code = 0x01 if self.cfds.flight_phase_mode == "AIR" else 0x00
+                command_code = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
                 if ready is None:
                     ready = False
             else:
@@ -2616,7 +2621,7 @@ class ArincSession:
                 if ready is None:
                     ready = False
         if ready is None:
-            ready = slide in ("menu_0018", "interactive_0048")
+            ready = False
 
         bundle = encode_cfds_tx_bundle(
             self.cfds.tx_params,
@@ -2649,6 +2654,28 @@ class ArincSession:
             )
         self.tx[tx_bus] = new_slots
 
+    def _update_cfds_label227_inplace_locked(self, command_code: int, ready: bool) -> None:
+        """Hot-swap Label 227 (slot 0) in-place so Ballard MsgDataWr transmits CTS/ACK in <50ms without CardReset."""
+        eq = str(self.cfds.selected_lru.get("code") or "009")
+        is_vdr = eq == "050"
+        tx_bus = "C" if is_vdr else str(self.cfds.channel_config.get("xmtr_select") or "A").upper()
+        if tx_bus not in BUSES:
+            tx_bus = "A"
+        sl = self.tx[tx_bus][0]
+        if sl and sl.enabled and sl.label_octal == "227":
+            raw227, hex227 = encode_label227_word(
+                equipment_code=eq,
+                command_code=int(command_code),
+                sdi=int(sl.sdi or 0),
+                ready=bool(ready),
+            )
+            d19 = (raw227 >> 10) & 0x7FFFF
+            sl.raw = raw227
+            sl.data19 = d19
+            sl.pad3 = d19 & 0x7
+            sl.data16 = (d19 >> 3) & 0xFFFF
+            sl.data_text = hex227
+
     def select_cfds_lru(self, code: str, name: str | None = None, short: str | None = None) -> dict[str, Any]:
         with self._lock:
             self.cfds.simulation_mode = self.is_cfds_simulation_active()
@@ -2658,13 +2685,15 @@ class ArincSession:
 
     def set_cfds_slide(self, slide: str) -> dict[str, Any]:
         with self._lock:
+            self.cfds.active = True
             self.cfds.simulation_mode = self.is_cfds_simulation_active()
             res = self.cfds.set_slide(slide)
             s = str(slide or "").strip().lower()
             if s in ("menu_0018", "interactive_0048"):
-                self._sync_cfds_bus_locked(command_code=0x11, ready=True)
+                # Send ABD0018 ENQ (0x05) to initiate LRU menu RTS->CTS->Menu handshake
+                self._sync_cfds_bus_locked(command_code=0x05, ready=False)
             elif s in ("normal_0018", "normal_0048"):
-                cmd = 0x01 if self.cfds.flight_phase_mode == "AIR" else 0x00
+                cmd = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
                 self._sync_cfds_bus_locked(command_code=cmd, ready=False)
             else:
                 self._sync_cfds_bus_locked()
@@ -2681,17 +2710,18 @@ class ArincSession:
         with self._lock:
             self.cfds.simulation_mode = self.is_cfds_simulation_active()
             res = self.cfds.set_flight_phase(phase)
-            cmd = 0x01 if self.cfds.flight_phase_mode == "AIR" else 0x00
+            cmd = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
             self._sync_cfds_bus_locked(command_code=cmd, ready=False)
             return res
 
     def send_cfds_key(self, key: str, lru_code: str | None = None) -> dict[str, Any]:
         with self._lock:
+            self.cfds.active = True
             self.cfds.simulation_mode = self.is_cfds_simulation_active()
             res = self.cfds.send_key_command(key, lru_code)
             last = self.cfds.last_tx_command or {}
-            wire_cmd = int(last.get("wire_command_code", last.get("command_code", 0x11)))
-            self._sync_cfds_bus_locked(command_code=wire_cmd, ready=True)
+            wire_cmd = int(last.get("wire_command_code", last.get("command_code", 0x05)))
+            self._update_cfds_label227_inplace_locked(wire_cmd, False)
             return res
 
     def set_cfds_channels(self, **kwargs: Any) -> dict[str, Any]:
@@ -2710,12 +2740,13 @@ class ArincSession:
 
     def refresh_cfds(self) -> dict[str, Any]:
         with self._lock:
+            self.cfds.active = True
             res = self.cfds.refresh_screen(self.is_cfds_simulation_active())
             slide = str(self.cfds.current_slide or "").lower()
-            cmd = 0x11 if slide in ("menu_0018", "interactive_0048") else (
-                0x01 if self.cfds.flight_phase_mode == "AIR" else 0x00
+            cmd = 0x05 if slide in ("menu_0018", "interactive_0048") else (
+                0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
             )
-            self._sync_cfds_bus_locked(command_code=cmd, ready=(slide in ("menu_0018", "interactive_0048")))
+            self._sync_cfds_bus_locked(command_code=cmd, ready=False)
             return res
 
     def simulate_cfds_scenario(self, mode: str, lru_code: str | None = None) -> dict[str, Any]:

@@ -616,3 +616,48 @@ def test_cfds_hardware_tx_rx_lra_and_manual_label356_framing():
     assert st_peer["rx_peer_227"]["lru_name"] == "707 LRA"
     assert "707 LRA" in st_peer["mcdu_status"]
 
+
+def test_cfds_real_collins_dme900_abd0018_rts_cts_menu_page():
+    """Verify exact live Collins DME-900 ABD0018 Menu Mode handshake (ENQ 0x05 -> RTS 0x12 -> CTS 0x13 rdy=1 -> 14x24 MCDU)."""
+    from ate_platform.web.arinc_session import ArincSession
+
+    sess = ArincSession(simulation=True)
+    sess.set_mode("cfds")
+    sess.set_cfds_sim_mode(False)
+    sess.select_cfds_lru("009")
+    sess.set_cfds_slide("menu_0018")
+
+    # Entering Menu Mode transmits ABD0018 ENQ (0x05, ready=False) on TX-A[0]
+    assert sess.tx["A"][0].raw == 0x05009097
+
+    # 1. Real Collins DME-900 responds with DC2 RTS (0x920063EE -> 99 words)
+    sess.ingest_rx_word("A", 0x920063EE)
+    # Session immediately hot-swaps TX-A[0] to DC3 CTS with ready=1 (0x13009497)
+    assert sess.tx["A"][0].raw == 0x13009497
+
+    # 2. Feed real captured Collins DME-900 ABD0018 multi-line Label 356 MCDU packet
+    captured_words = [
+        0x82810BEE, 0x01F101EE, 0x202020EE, 0x202020EE, 0x202020EE,
+        0x454D44EE, 0xA03020EE, 0x202020EE, 0x202020EE, 0x202020EE, 0x830000EE,
+        0x82820BEE, 0x817201EE, 0x53414CEE, 0x4C2054EE, 0xA04745EE,
+        0x202020EE, 0x202020EE, 0x432020EE, 0x53414CEE, 0x332053EE, 0x830000EE,
+        0x02830BEE, 0x81F301EE, 0xC5523CEE, 0xD24F50EE, 0x202054EE,
+        0x202020EE, 0x202020EE, 0x462020EE, 0x4C5541EE, 0xBE5354EE, 0x830000EE,
+        0x02860BEE, 0x01F701EE, 0xD24C3CEE, 0xC92055EE, 0x4E4544EE,
+        0x202054EE, 0x202020EE, 0x202020EE, 0x485320EE, 0xBE504FEE, 0x830000EE,
+        0x828A06EE, 0x019D01EE, 0xC5523CEE, 0xD25554EE, 0x80004EEE, 0x040000EE,
+    ]
+    for w in captured_words:
+        sess.ingest_rx_word("A", w)
+
+    st = sess.get_cfds_state()
+    assert st["has_data"] is True
+    assert st["lines"][0].strip() == "DME 0"
+    assert st["lines"][1] == "LAST LEG         CLASS 3"
+    assert st["lines"][2] == "<REPORT          FAULTS>"
+    assert st["lines"][6] == "<LRU IDENT         SHOP>"
+    assert st["lines"][12].strip() == "<RETURN"
+    # After EOT, TX-A[0] drops CTS ready bit so LRU stops repeating the burst
+    assert sess.tx["A"][0].raw == 0x93009097
+
+
