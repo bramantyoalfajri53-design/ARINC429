@@ -8020,7 +8020,10 @@ async function ensureProfiles(force) {
     let echoNow = "NONE";
     const txModeNow = String(dmeSingleState.mode || "DF1").toUpperCase();
     const rxModeNow = getRx035Mode(curRx035);
-    if (!curRx035 || curRx035.stale || (rxModeNow && rxModeNow !== txModeNow)) {
+    const txSdiNow = Number(dmeSingleState.sdi != null ? dmeSingleState.sdi : (curTx.sdi || 0));
+    const rxSdiNow = curRx035 ? Number(curRx035.sdi || 0) : 0;
+    const sdiMismatchNow = (txSdiNow !== 0 && rxSdiNow !== txSdiNow);
+    if (!curRx035 || curRx035.stale || sdiMismatchNow || (rxModeNow && rxModeNow !== txModeNow)) {
       echoNow = "NONE";
       if (echoCell) {
         echoCell.textContent = "NONE";
@@ -8693,7 +8696,8 @@ async function ensureProfiles(force) {
         ? String(curRx035.pads).padStart(7, "0").slice(-7)
         : (curRx035.raw ? ((((parseInt(curRx035.raw, 16) || Number(curRx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
       const rxMode0 = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7r.slice(4, 7), 2)] || "";
-      if (!rxMode0 || rxMode0 === String(modeVal).toUpperCase()) {
+      const sdiMismatch0 = (Number(sdiVal || 0) !== 0 && Number(curRx035.sdi || 0) !== Number(sdiVal || 0));
+      if (!sdiMismatch0 && (!rxMode0 || rxMode0 === String(modeVal).toUpperCase())) {
         const rxFreq = curRx035.eng_value != null ? Number(curRx035.eng_value) : null;
         if (rxFreq != null && Math.abs(rxFreq - freqVal) < 0.05) {
           echoVal = "OK";
