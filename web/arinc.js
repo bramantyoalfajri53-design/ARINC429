@@ -8064,19 +8064,20 @@ async function ensureProfiles(force) {
       }
     }
     const isDispOn = (dmeSingleState.disp !== "OFF");
-    const displayedBnrDist = (bnrDist === "NCD") ? "NCD" : (isDispOn ? bnrDist : "--.--");
+    // BNR DIST (Label 202) always tracks even when DISP is OFF (per ARINC 709 / CMM 3.2.2); DISP only controls BCD DIST (Label 201)
+    const displayedBnrDist = bnrDist;
 
     const rxDispMode = dmeSingleState.rxDisplayMode || "BCD";
     let rightmostHeader = rxDispMode === "BCD" ? "BCDDIST" : "IDENT";
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (echoNow === "NONE" && curRx201 && bcdSsm === "NCD") {
+      if (curRx201 && bcdSsm === "NCD" && (echoNow === "NONE" || !isDispOn)) {
         rightmostData = "NCD";
-      } else if (curRx201 && curRx201.eng_value != null) {
+      } else if (curRx201 && curRx201.eng_value != null && isDispOn) {
         rightmostData = Number(curRx201.eng_value).toFixed(2);
       } else if (!isDispOn) {
-        rightmostData = "DISP OFF";
+        rightmostData = curRx201 && bcdSsm === "NCD" ? "NCD" : "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
@@ -8172,12 +8173,16 @@ async function ensureProfiles(force) {
     if (r.mode !== "SCAN") {
       if (rxDispMode === "BCD") {
         const r201 = m201 || (i === 0 ? fallbackRx.rx201 : null);
-        if (r201 && r201.eng_value != null && r.disp !== "OFF") {
+        if (r201) {
           const ssm201 = String(r201.ssm || "").toUpperCase();
-          bcdVal = (ssm201 === "NCD" || ssm201 === "FT" || ssm201 === "FAIL")
-            ? ssm201
-            : Number(r201.eng_value).toFixed(2);
-          hasBcd = true;
+          if (ssm201 === "NCD" || ssm201 === "FT" || ssm201 === "FAIL") {
+            // Show real DME-900 (-001) NCD even when DISP=OFF on DF2..DF5 (per CMM 3.2.2)
+            bcdVal = ssm201;
+            hasBcd = true;
+          } else if (r201.eng_value != null && r.disp !== "OFF") {
+            bcdVal = Number(r201.eng_value).toFixed(2);
+            hasBcd = true;
+          }
         } else if (isCur && r.disp !== "OFF") {
           bcdVal = "----";
         }
@@ -8722,19 +8727,19 @@ async function ensureProfiles(force) {
         if (bfVal === "--") bfVal = ((rn >> 11) & 1) ? "F" : "B";
       }
     }
-    const displayedBnrDist = (bnrDist === "NCD") ? "NCD" : (dispVal === "OFF" ? "--.--" : bnrDist);
+    const displayedBnrDist = bnrDist;
 
     const rxDispMode = dmeSingleState.rxDisplayMode || "BCD";
     let rightmostHeader = rxDispMode === "BCD" ? "BCDDIST" : "IDENT";
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm0 = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (echoVal === "NONE" && curRx201 && bcdSsm0 === "NCD") {
+      if (curRx201 && bcdSsm0 === "NCD" && (echoVal === "NONE" || dispVal === "OFF")) {
         rightmostData = "NCD";
-      } else if (curRx201 && curRx201.eng_value != null) {
+      } else if (curRx201 && curRx201.eng_value != null && dispVal !== "OFF") {
         rightmostData = Number(curRx201.eng_value).toFixed(2);
       } else if (dispVal === "OFF") {
-        rightmostData = "DISP OFF";
+        rightmostData = curRx201 && bcdSsm0 === "NCD" ? "NCD" : "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
