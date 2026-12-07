@@ -8180,7 +8180,8 @@ async function ensureProfiles(force) {
     const rxRow = document.getElementById("s-rx-unmatched-row");
     if (rxRow) {
       if (ev.showRxMismatchRow && ev.rx035) {
-        rxRow.style.display = "";
+        rxRow.hidden = false;
+        rxRow.style.setProperty("display", "table-row", "important");
         const setTxt = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
         setTxt("s-rx-mode", ev.rx035.mode);
         setTxt("s-rx-chan", ev.rx035.chanText);
@@ -8193,7 +8194,8 @@ async function ensureProfiles(force) {
         setTxt("s-rx-bf", ev.bfVal);
         setTxt("s-rx-bcd", ev.rightmostData);
       } else {
-        rxRow.style.display = "none";
+        rxRow.hidden = true;
+        rxRow.style.setProperty("display", "none", "important");
       }
     }
 
@@ -8841,7 +8843,7 @@ async function ensureProfiles(force) {
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-cell-delta">--</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && !curRx201.stale) : (curRx246 && !curRx246.stale)) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span></td>
               </tr>
-              <tr id="s-rx-unmatched-row" style="${showRxMismatchRow && rx035 ? "" : "display:none;"} background:#fefce8; border-top:1px dashed #eab308;">
+              <tr id="s-rx-unmatched-row" ${showRxMismatchRow && rx035 ? "" : "hidden"} style="${showRxMismatchRow && rx035 ? "display:table-row !important;" : "display:none !important;"} background:#fefce8; border-top:1px dashed #eab308;">
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" style="color:#a16207;font-weight:700;font-size:11px;">RX 035</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-rx-mode" style="color:#a16207;font-weight:700;">${rx035 ? rx035.mode : "--"}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-rx-chan" style="color:#a16207;font-weight:700;">${rx035 ? rx035.chanText : "--"}</span></td>
