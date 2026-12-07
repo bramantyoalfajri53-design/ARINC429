@@ -8017,20 +8017,28 @@ async function ensureProfiles(force) {
       return ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7.slice(4, 7), 2)] || "";
     };
     const echoCell = document.getElementById("s-cell-echo");
-    if (echoCell) {
-      const txModeNow = String(dmeSingleState.mode || "DF1").toUpperCase();
-      const rxModeNow = getRx035Mode(curRx035);
-      if (!curRx035 || curRx035.stale || (rxModeNow && rxModeNow !== txModeNow)) {
+    let echoNow = "NONE";
+    const txModeNow = String(dmeSingleState.mode || "DF1").toUpperCase();
+    const rxModeNow = getRx035Mode(curRx035);
+    if (!curRx035 || curRx035.stale || (rxModeNow && rxModeNow !== txModeNow)) {
+      echoNow = "NONE";
+      if (echoCell) {
         echoCell.textContent = "NONE";
         echoCell.style.color = "var(--text-2)";
         echoCell.style.fontWeight = "600";
-      } else {
-        const rxFreq = curRx035.eng_value != null ? Number(curRx035.eng_value) : null;
-        if (rxFreq != null && Math.abs(rxFreq - (dmeSingleState.freq || freqVal)) < 0.05) {
+      }
+    } else {
+      const rxFreq = curRx035.eng_value != null ? Number(curRx035.eng_value) : null;
+      if (rxFreq != null && Math.abs(rxFreq - (dmeSingleState.freq || freqVal)) < 0.05) {
+        echoNow = "OK";
+        if (echoCell) {
           echoCell.textContent = "OK";
           echoCell.style.color = "#16a34a";
           echoCell.style.fontWeight = "700";
-        } else {
+        }
+      } else {
+        echoNow = "ERR";
+        if (echoCell) {
           echoCell.textContent = "ERR";
           echoCell.style.color = "#dc2626";
           echoCell.style.fontWeight = "700";
@@ -8038,11 +8046,11 @@ async function ensureProfiles(force) {
       }
     }
 
-    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT
+    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT (numeric 0.00 when ECHO OK; NCD when ECHO NONE & SSM=NCD per CMM 1.2.4)
     const bnrSsm = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
     const bnrDist = !curRx202
       ? "--.--"
-      : (bnrSsm === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
+      : (echoNow === "NONE" && bnrSsm === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8060,7 +8068,7 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && bcdSsm === "NCD") {
+      if (echoNow === "NONE" && curRx201 && bcdSsm === "NCD") {
         rightmostData = "NCD";
       } else if (curRx201 && curRx201.eng_value != null) {
         rightmostData = Number(curRx201.eng_value).toFixed(2);
@@ -8677,21 +8685,6 @@ async function ensureProfiles(force) {
     const curRx202 = rxLabs.find((l) => l.label === "202") || null;
     const curRx246 = rxLabs.find((l) => l.label === "246") || null;
 
-    const bnrSsm0 = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
-    const bnrDist = !curRx202
-      ? "--.--"
-      : (bnrSsm0 === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
-    let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
-    let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
-    if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
-      const rn = parseInt(curRx202.raw, 16) || Number(curRx202.raw);
-      if (!isNaN(rn)) {
-        if (memVal === "--") memVal = ((rn >> 10) & 1) ? "ON" : "OFF";
-        if (bfVal === "--") bfVal = ((rn >> 11) & 1) ? "F" : "B";
-      }
-    }
-    const displayedBnrDist = (bnrDist === "NCD") ? "NCD" : (dispVal === "OFF" ? "--.--" : bnrDist);
-
     // Live ECHO comparison: NONE when no RX 035 or mode mismatch (e.g. CMM 1.2.4 SDI=03 -> DME falls back to STBY)
     let echoVal = "NONE";
     let echoColor = "color:var(--text-2);";
@@ -8712,12 +8705,27 @@ async function ensureProfiles(force) {
       }
     }
 
+    const bnrSsm0 = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
+    const bnrDist = !curRx202
+      ? "--.--"
+      : (echoVal === "NONE" && bnrSsm0 === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
+    let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
+    let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
+    if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
+      const rn = parseInt(curRx202.raw, 16) || Number(curRx202.raw);
+      if (!isNaN(rn)) {
+        if (memVal === "--") memVal = ((rn >> 10) & 1) ? "ON" : "OFF";
+        if (bfVal === "--") bfVal = ((rn >> 11) & 1) ? "F" : "B";
+      }
+    }
+    const displayedBnrDist = (bnrDist === "NCD") ? "NCD" : (dispVal === "OFF" ? "--.--" : bnrDist);
+
     const rxDispMode = dmeSingleState.rxDisplayMode || "BCD";
     let rightmostHeader = rxDispMode === "BCD" ? "BCDDIST" : "IDENT";
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm0 = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && bcdSsm0 === "NCD") {
+      if (echoVal === "NONE" && curRx201 && bcdSsm0 === "NCD") {
         rightmostData = "NCD";
       } else if (curRx201 && curRx201.eng_value != null) {
         rightmostData = Number(curRx201.eng_value).toFixed(2);
