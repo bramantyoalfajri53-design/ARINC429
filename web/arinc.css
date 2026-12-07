@@ -1670,12 +1670,6 @@ tr.slot-off td { color: var(--muted); }
   display: table-row !important;
 }
 
-.dme-hmi-table tr[hidden],
-.dynapro-dme-table tr[hidden],
-#s-rx-unmatched-row[hidden] {
-  display: none !important;
-}
-
 .dme-hmi-table th,
 .dynapro-dme-table th,
 .dme-hmi-table td,
