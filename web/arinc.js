@@ -8090,6 +8090,12 @@ async function ensureProfiles(force) {
       bnrCell.textContent = displayedBnrDist;
       bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && isDispOn ? "has-data" : ""}`;
     }
+    const bnrSsmEl = document.getElementById("s-cell-bnr-ssm");
+    if (bnrSsmEl) {
+      const bnrSsmTxt = curRx202 ? bnrSsm : "";
+      bnrSsmEl.textContent = bnrSsmTxt;
+      bnrSsmEl.style.color = (bnrSsmTxt === "NCD" || bnrSsmTxt === "FAIL" || bnrSsmTxt === "FW" || bnrSsmTxt === "FT") ? "#d97706" : "#64748b";
+    }
     const memCell = document.getElementById("s-cell-mem");
     if (memCell) {
       memCell.textContent = memVal;
@@ -8109,29 +8115,11 @@ async function ensureProfiles(force) {
       rgtCell.textContent = rightmostData;
       rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && isDispOn) : curRx246) ? "has-data" : ""}`;
     }
-
-    const rxSdiSource = curRx202 || curRx201 || curRx035;
-    const rxSdiVal = rxSdiSource && rxSdiSource.sdi != null && rxSdiSource.sdi !== ""
-      ? String(rxSdiSource.sdi).padStart(2, "0")
-      : "--";
-    const bcdSsmRaw = curRx201 ? String(curRx201.ssm || "").toUpperCase() : "";
-    let rxSsmVal = "--";
-    if (bnrSsm && bcdSsmRaw && rxDispMode === "BCD") {
-      rxSsmVal = (bnrSsm === bcdSsmRaw) ? bnrSsm : `${bnrSsm}/${bcdSsmRaw}`;
-    } else if (bnrSsm) {
-      rxSsmVal = bnrSsm;
-    } else if (bcdSsmRaw) {
-      rxSsmVal = bcdSsmRaw;
-    }
-    const rxSdiCell = document.getElementById("s-cell-rx-sdi");
-    if (rxSdiCell) {
-      rxSdiCell.textContent = rxSdiVal;
-      rxSdiCell.className = `dme-cell-readonly dynapro-cell-readonly ${rxSdiVal !== "--" ? "has-data" : ""}`;
-    }
-    const rxSsmCell = document.getElementById("s-cell-rx-ssm");
-    if (rxSsmCell) {
-      rxSsmCell.textContent = rxSsmVal;
-      rxSsmCell.className = `dme-cell-readonly dynapro-cell-readonly ${rxSsmVal !== "--" ? "has-data" : ""}`;
+    const bcdSsmEl = document.getElementById("s-cell-bcd-ssm");
+    if (bcdSsmEl) {
+      const bcdSsmTxt = (rxDispMode === "BCD" && curRx201) ? String(curRx201.ssm || "NML").toUpperCase() : "";
+      bcdSsmEl.textContent = bcdSsmTxt;
+      bcdSsmEl.style.color = (bcdSsmTxt === "NCD" || bcdSsmTxt === "FAIL" || bcdSsmTxt === "FW" || bcdSsmTxt === "FT") ? "#d97706" : "#64748b";
     }
 
     // Synchronize Softkey 7 (BCD / IDENT)
@@ -8771,19 +8759,10 @@ async function ensureProfiles(force) {
       rightmostData = curRx246 ? (curRx246.data_text || "----") : "----";
     }
 
-    const rxSdiSource0 = curRx202 || curRx201 || curRx035;
-    const rxSdiVal0 = rxSdiSource0 && rxSdiSource0.sdi != null && rxSdiSource0.sdi !== ""
-      ? String(rxSdiSource0.sdi).padStart(2, "0")
-      : "--";
-    const bcdSsmRaw0 = curRx201 ? String(curRx201.ssm || "").toUpperCase() : "";
-    let rxSsmVal0 = "--";
-    if (bnrSsm0 && bcdSsmRaw0 && rxDispMode === "BCD") {
-      rxSsmVal0 = (bnrSsm0 === bcdSsmRaw0) ? bnrSsm0 : `${bnrSsm0}/${bcdSsmRaw0}`;
-    } else if (bnrSsm0) {
-      rxSsmVal0 = bnrSsm0;
-    } else if (bcdSsmRaw0) {
-      rxSsmVal0 = bcdSsmRaw0;
-    }
+    const bnrSsmTxt0 = curRx202 ? bnrSsm0 : "";
+    const bnrSsmColor0 = (bnrSsmTxt0 === "NCD" || bnrSsmTxt0 === "FAIL" || bnrSsmTxt0 === "FW" || bnrSsmTxt0 === "FT") ? "#d97706" : "#64748b";
+    const bcdSsmTxt0 = (rxDispMode === "BCD" && curRx201) ? String(curRx201.ssm || "NML").toUpperCase() : "";
+    const bcdSsmColor0 = (bcdSsmTxt0 === "NCD" || bcdSsmTxt0 === "FAIL" || bcdSsmTxt0 === "FW" || bcdSsmTxt0 === "FT") ? "#d97706" : "#64748b";
 
     const p = el("div", "panel");
     p.innerHTML = `
@@ -8816,23 +8795,20 @@ async function ensureProfiles(force) {
                 <th style="padding-bottom:0;">BNR</th>
                 <th colspan="3" style="padding-bottom:0;"></th>
                 <th style="padding-bottom:0;" id="s-hdr-rightmost">${rightmostHeader}</th>
-                <th colspan="2" style="padding-bottom:0;">RX</th>
               </tr>
               <tr>
-                <th style="width:8%;">ECHO</th>
-                <th style="width:8%;">SSM</th>
-                <th style="width:9%;">CHAN</th>
-                <th style="width:7%;">SDI</th>
-                <th style="width:7%;">DISP</th>
-                <th style="width:7%;">IDENT</th>
-                <th style="width:7%;">NAV</th>
-                <th style="width:9%;">DIST</th>
-                <th style="width:6%;">MEM</th>
-                <th style="width:5%;">B/F</th>
-                <th style="width:6%;">DELTA</th>
+                <th style="width:10%;">ECHO</th>
+                <th style="width:10%;">SSM</th>
+                <th style="width:10%;">CHAN</th>
+                <th style="width:8%;">SDI</th>
+                <th style="width:8%;">DISP</th>
+                <th style="width:8%;">IDENT</th>
+                <th style="width:8%;">NAV</th>
+                <th style="width:10%;">DIST</th>
+                <th style="width:7%;">MEM</th>
+                <th style="width:7%;">B/F</th>
+                <th style="width:7%;">DELTA</th>
                 <th style="width:9%;" id="s-subhdr-rightmost">${rightmostHeader}</th>
-                <th style="width:5%;">SDI</th>
-                <th style="width:7%;">SSM</th>
               </tr>
             </thead>
             <tbody>
@@ -8844,13 +8820,17 @@ async function ensureProfiles(force) {
                 <td class="clickable-cell" id="s-td-disp"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-disp">${dispVal}</span></td>
                 <td class="clickable-cell" id="s-td-ident"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-ident">${identVal}</span></td>
                 <td class="clickable-cell" id="s-td-nav"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-nav">${navVal}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && dispVal === "ON" ? "has-data" : ""}" id="s-cell-bnr-dist">${displayedBnrDist}</span></td>
+                <td>
+                  <span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && dispVal === "ON" ? "has-data" : ""}" id="s-cell-bnr-dist">${displayedBnrDist}</span>
+                  <div id="s-cell-bnr-ssm" style="font-size:10px; line-height:1.1; margin-top:2px; font-weight:700; color:${bnrSsmColor0};">${bnrSsmTxt0}</div>
+                </td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && memVal !== "--" ? "has-data" : ""}" id="s-cell-mem">${memVal}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}" id="s-cell-bf">${bfVal}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-cell-delta">--</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && dispVal === "ON") : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${rxSdiVal0 !== "--" ? "has-data" : ""}" id="s-cell-rx-sdi">${rxSdiVal0}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${rxSsmVal0 !== "--" ? "has-data" : ""}" id="s-cell-rx-ssm">${rxSsmVal0}</span></td>
+                <td>
+                  <span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && dispVal === "ON") : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span>
+                  <div id="s-cell-bcd-ssm" style="font-size:10px; line-height:1.1; margin-top:2px; font-weight:700; color:${bcdSsmColor0};">${bcdSsmTxt0}</div>
+                </td>
               </tr>
             </tbody>
           </table>
