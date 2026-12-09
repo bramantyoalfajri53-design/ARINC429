@@ -8090,12 +8090,6 @@ async function ensureProfiles(force) {
       bnrCell.textContent = displayedBnrDist;
       bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && isDispOn ? "has-data" : ""}`;
     }
-    const bnrSsmEl = document.getElementById("s-cell-bnr-ssm");
-    if (bnrSsmEl) {
-      const bnrSsmTxt = curRx202 ? bnrSsm : "";
-      bnrSsmEl.textContent = bnrSsmTxt;
-      bnrSsmEl.style.color = (bnrSsmTxt === "NCD" || bnrSsmTxt === "FAIL" || bnrSsmTxt === "FW" || bnrSsmTxt === "FT") ? "#d97706" : "#64748b";
-    }
     const memCell = document.getElementById("s-cell-mem");
     if (memCell) {
       memCell.textContent = memVal;
@@ -8114,12 +8108,6 @@ async function ensureProfiles(force) {
     if (rgtCell) {
       rgtCell.textContent = rightmostData;
       rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && isDispOn) : curRx246) ? "has-data" : ""}`;
-    }
-    const bcdSsmEl = document.getElementById("s-cell-bcd-ssm");
-    if (bcdSsmEl) {
-      const bcdSsmTxt = (rxDispMode === "BCD" && curRx201) ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      bcdSsmEl.textContent = bcdSsmTxt;
-      bcdSsmEl.style.color = (bcdSsmTxt === "NCD" || bcdSsmTxt === "FAIL" || bcdSsmTxt === "FW" || bcdSsmTxt === "FT") ? "#d97706" : "#64748b";
     }
 
     // Synchronize Softkey 7 (BCD / IDENT)
@@ -8759,11 +8747,6 @@ async function ensureProfiles(force) {
       rightmostData = curRx246 ? (curRx246.data_text || "----") : "----";
     }
 
-    const bnrSsmTxt0 = curRx202 ? bnrSsm0 : "";
-    const bnrSsmColor0 = (bnrSsmTxt0 === "NCD" || bnrSsmTxt0 === "FAIL" || bnrSsmTxt0 === "FW" || bnrSsmTxt0 === "FT") ? "#d97706" : "#64748b";
-    const bcdSsmTxt0 = (rxDispMode === "BCD" && curRx201) ? String(curRx201.ssm || "NML").toUpperCase() : "";
-    const bcdSsmColor0 = (bcdSsmTxt0 === "NCD" || bcdSsmTxt0 === "FAIL" || bcdSsmTxt0 === "FW" || bcdSsmTxt0 === "FT") ? "#d97706" : "#64748b";
-
     const p = el("div", "panel");
     p.innerHTML = `
       <div class="lru-toolbar">
@@ -8820,17 +8803,11 @@ async function ensureProfiles(force) {
                 <td class="clickable-cell" id="s-td-disp"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-disp">${dispVal}</span></td>
                 <td class="clickable-cell" id="s-td-ident"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-ident">${identVal}</span></td>
                 <td class="clickable-cell" id="s-td-nav"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-nav">${navVal}</span></td>
-                <td>
-                  <span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && dispVal === "ON" ? "has-data" : ""}" id="s-cell-bnr-dist">${displayedBnrDist}</span>
-                  <div id="s-cell-bnr-ssm" style="font-size:10px; line-height:1.1; margin-top:2px; font-weight:700; color:${bnrSsmColor0};">${bnrSsmTxt0}</div>
-                </td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && dispVal === "ON" ? "has-data" : ""}" id="s-cell-bnr-dist">${displayedBnrDist}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && memVal !== "--" ? "has-data" : ""}" id="s-cell-mem">${memVal}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}" id="s-cell-bf">${bfVal}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-cell-delta">--</span></td>
-                <td>
-                  <span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && dispVal === "ON") : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span>
-                  <div id="s-cell-bcd-ssm" style="font-size:10px; line-height:1.1; margin-top:2px; font-weight:700; color:${bcdSsmColor0};">${bcdSsmTxt0}</div>
-                </td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && dispVal === "ON") : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span></td>
               </tr>
             </tbody>
           </table>
