@@ -8003,11 +8003,11 @@ async function ensureProfiles(force) {
     }
 
     const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
-    const isFreshRx = (l) => l && !l.stale && (l.age_ms == null || l.age_ms <= 2000);
-    const curRx035 = rxLabs.find((l) => l.label === "035" && isFreshRx(l)) || null;
-    const curRx201 = rxLabs.find((l) => l.label === "201" && isFreshRx(l)) || null;
-    const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l)) || null;
-    const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l)) || null;
+    const isFreshRx = (l, maxMs = 1500) => l && !l.stale && (l.age_ms == null || l.age_ms <= maxMs);
+    const curRx035 = rxLabs.find((l) => l.label === "035" && isFreshRx(l, 1500)) || null;
+    const curRx201 = rxLabs.find((l) => l.label === "201" && isFreshRx(l, 1200)) || null;
+    const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l, 1500)) || null;
+    const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l, 2000)) || null;
 
     // 1. Echo cell (#s-cell-echo) — CMM 1.2.4: NONE when DME falls back to STBY (mode mismatch e.g. SDI=03) or no RX 035
     const getRx035Mode = (rx035) => {
@@ -8050,11 +8050,20 @@ async function ensureProfiles(force) {
       }
     }
 
-    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT (numeric 0.00 when ECHO OK; NCD when ECHO NONE & SSM=NCD per CMM 1.2.4)
+    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT — follow real ARINC 429 SSM (FAIL / NCD / 0.00T / numeric) regardless of ECHO OK/NONE (JcAIR T1200 / CMM 1.2.4, 3.2.2, 4.2.1, 11.4)
     const bnrSsm = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
-    const bnrDist = !curRx202
-      ? "--.--"
-      : (echoNow === "NONE" && bnrSsm === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
+    let bnrDist = "--.--";
+    if (curRx202) {
+      if (bnrSsm === "FAIL" || bnrSsm === "FW") {
+        bnrDist = "FAIL";
+      } else if (bnrSsm === "NCD") {
+        bnrDist = "NCD";
+      } else if (bnrSsm === "FT") {
+        bnrDist = curRx202.eng_value != null ? `${Number(curRx202.eng_value).toFixed(2)}T` : "0.00T";
+      } else if (curRx202.eng_value != null) {
+        bnrDist = Number(curRx202.eng_value).toFixed(2);
+      }
+    }
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8073,12 +8082,16 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && bcdSsm === "NCD" && (echoNow === "NONE" || !isDispOn)) {
+      if (!curRx201 || bcdSsm === "FAIL" || bcdSsm === "FW") {
+        rightmostData = !isDispOn && !curRx201 ? "DISP OFF" : "No BCD";
+      } else if (bcdSsm === "NCD") {
         rightmostData = "NCD";
-      } else if (curRx201 && curRx201.eng_value != null && isDispOn) {
+      } else if (bcdSsm === "FT") {
+        rightmostData = curRx201.eng_value != null ? `${Number(curRx201.eng_value).toFixed(2)}T` : "0.00T";
+      } else if (curRx201.eng_value != null && isDispOn) {
         rightmostData = Number(curRx201.eng_value).toFixed(2);
       } else if (!isDispOn) {
-        rightmostData = curRx201 && bcdSsm === "NCD" ? "NCD" : "DISP OFF";
+        rightmostData = "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
@@ -8089,7 +8102,7 @@ async function ensureProfiles(force) {
     const bnrCell = document.getElementById("s-cell-bnr-dist");
     if (bnrCell) {
       bnrCell.textContent = displayedBnrDist;
-      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && isDispOn ? "has-data" : ""}`;
+      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 ? "has-data" : ""}`;
     }
     const memCell = document.getElementById("s-cell-mem");
     if (memCell) {
@@ -8108,7 +8121,7 @@ async function ensureProfiles(force) {
     const rgtCell = document.getElementById("s-cell-rightmost");
     if (rgtCell) {
       rgtCell.textContent = rightmostData;
-      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && isDispOn) : curRx246) ? "has-data" : ""}`;
+      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}`;
     }
 
     // Synchronize Softkey 7 (BCD / IDENT)
@@ -8150,8 +8163,16 @@ async function ensureProfiles(force) {
     let hasBnr = false;
     if (r.mode !== "SCAN" && r202) {
       const ssm = String(r202.ssm || "").toUpperCase();
-      if (ssm === "NCD" || ssm === "FT" || ssm === "FAIL") {
-        bnrVal = ssm;
+      if (ssm === "FAIL" || ssm === "FW") {
+        bnrVal = "FAIL";
+        hasBnr = true;
+      } else if (ssm === "NCD") {
+        bnrVal = "NCD";
+        hasBnr = true;
+      } else if (ssm === "FT") {
+        bnrVal = (r202.eng_value != null && !isNaN(Number(r202.eng_value)))
+          ? `${Number(r202.eng_value).toFixed(2)}T`
+          : "0.00T";
         hasBnr = true;
       } else if (r202.eng_value != null && !isNaN(Number(r202.eng_value))) {
         bnrVal = Number(r202.eng_value).toFixed(2);
@@ -8176,16 +8197,24 @@ async function ensureProfiles(force) {
         const r201 = m201 || (i === 0 ? fallbackRx.rx201 : null);
         if (r201) {
           const ssm201 = String(r201.ssm || "").toUpperCase();
-          if (ssm201 === "NCD" || ssm201 === "FT" || ssm201 === "FAIL") {
+          if (ssm201 === "FAIL" || ssm201 === "FW") {
+            bcdVal = "No BCD";
+            hasBcd = false;
+          } else if (ssm201 === "NCD") {
             // Show real DME-900 (-001) NCD even when DISP=OFF on DF2..DF5 (per CMM 3.2.2)
-            bcdVal = ssm201;
+            bcdVal = "NCD";
+            hasBcd = true;
+          } else if (ssm201 === "FT") {
+            bcdVal = (r201.eng_value != null && !isNaN(Number(r201.eng_value)))
+              ? `${Number(r201.eng_value).toFixed(2)}T`
+              : "0.00T";
             hasBcd = true;
           } else if (r201.eng_value != null && r.disp !== "OFF") {
             bcdVal = Number(r201.eng_value).toFixed(2);
             hasBcd = true;
           }
         } else if (isCur && r.disp !== "OFF") {
-          bcdVal = "----";
+          bcdVal = "No BCD";
         }
       } else {
         const r246 = m246 || (i === 0 ? fallbackRx.rx246 : null);
@@ -8690,11 +8719,11 @@ async function ensureProfiles(force) {
     const chanInfo = dmeFreqToChannel(freqVal);
 
     const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
-    const isFreshRx = (l) => l && !l.stale && (l.age_ms == null || l.age_ms <= 2000);
-    const curRx035 = rxLabs.find((l) => l.label === "035" && isFreshRx(l)) || null;
-    const curRx201 = rxLabs.find((l) => l.label === "201" && isFreshRx(l)) || null;
-    const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l)) || null;
-    const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l)) || null;
+    const isFreshRx = (l, maxMs = 1500) => l && !l.stale && (l.age_ms == null || l.age_ms <= maxMs);
+    const curRx035 = rxLabs.find((l) => l.label === "035" && isFreshRx(l, 1500)) || null;
+    const curRx201 = rxLabs.find((l) => l.label === "201" && isFreshRx(l, 1200)) || null;
+    const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l, 1500)) || null;
+    const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l, 2000)) || null;
 
     // Live ECHO comparison: NONE when no RX 035 or mode mismatch (e.g. CMM 1.2.4 SDI=03 -> DME falls back to STBY)
     let echoVal = "NONE";
@@ -8718,9 +8747,18 @@ async function ensureProfiles(force) {
     }
 
     const bnrSsm0 = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
-    const bnrDist = !curRx202
-      ? "--.--"
-      : (echoVal === "NONE" && bnrSsm0 === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
+    let bnrDist = "--.--";
+    if (curRx202) {
+      if (bnrSsm0 === "FAIL" || bnrSsm0 === "FW") {
+        bnrDist = "FAIL";
+      } else if (bnrSsm0 === "NCD") {
+        bnrDist = "NCD";
+      } else if (bnrSsm0 === "FT") {
+        bnrDist = curRx202.eng_value != null ? `${Number(curRx202.eng_value).toFixed(2)}T` : "0.00T";
+      } else if (curRx202.eng_value != null) {
+        bnrDist = Number(curRx202.eng_value).toFixed(2);
+      }
+    }
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8737,12 +8775,16 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm0 = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && bcdSsm0 === "NCD" && (echoVal === "NONE" || dispVal === "OFF")) {
+      if (!curRx201 || bcdSsm0 === "FAIL" || bcdSsm0 === "FW") {
+        rightmostData = dispVal === "OFF" && !curRx201 ? "DISP OFF" : "No BCD";
+      } else if (bcdSsm0 === "NCD") {
         rightmostData = "NCD";
-      } else if (curRx201 && curRx201.eng_value != null && dispVal !== "OFF") {
+      } else if (bcdSsm0 === "FT") {
+        rightmostData = curRx201.eng_value != null ? `${Number(curRx201.eng_value).toFixed(2)}T` : "0.00T";
+      } else if (curRx201.eng_value != null && dispVal !== "OFF") {
         rightmostData = Number(curRx201.eng_value).toFixed(2);
       } else if (dispVal === "OFF") {
-        rightmostData = curRx201 && bcdSsm0 === "NCD" ? "NCD" : "DISP OFF";
+        rightmostData = "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
