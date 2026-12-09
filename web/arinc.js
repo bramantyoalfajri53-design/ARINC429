@@ -8003,10 +8003,11 @@ async function ensureProfiles(force) {
     }
 
     const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
-    const curRx035 = rxLabs.find((l) => l.label === "035") || null;
-    const curRx201 = rxLabs.find((l) => l.label === "201") || null;
-    const curRx202 = rxLabs.find((l) => l.label === "202") || null;
-    const curRx246 = rxLabs.find((l) => l.label === "246") || null;
+    const isFreshRx = (l) => l && !l.stale && (l.age_ms == null || l.age_ms <= 2000);
+    const curRx035 = rxLabs.find((l) => l.label === "035" && isFreshRx(l)) || null;
+    const curRx201 = rxLabs.find((l) => l.label === "201" && isFreshRx(l)) || null;
+    const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l)) || null;
+    const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l)) || null;
 
     // 1. Echo cell (#s-cell-echo) — CMM 1.2.4: NONE when DME falls back to STBY (mode mismatch e.g. SDI=03) or no RX 035
     const getRx035Mode = (rx035) => {
@@ -8246,11 +8247,12 @@ async function ensureProfiles(force) {
     const rxBusObj = (s.rx && s.rx[rxCh]) || {};
     const rxLabs = rxBusObj.labels || [];
     const dmeByMode = rxBusObj.dme_by_mode || {};
+    const isFreshMultiRx = (l) => l && !l.stale && (l.age_ms == null || l.age_ms <= 2000);
     const fallbackRx = {
-      rx035: rxLabs.find((l) => l.label === "035") || null,
-      rx201: rxLabs.find((l) => l.label === "201") || null,
-      rx202: rxLabs.find((l) => l.label === "202") || null,
-      rx246: rxLabs.find((l) => l.label === "246") || null,
+      rx035: rxLabs.find((l) => l.label === "035" && isFreshMultiRx(l)) || null,
+      rx201: rxLabs.find((l) => l.label === "201" && isFreshMultiRx(l)) || null,
+      rx202: rxLabs.find((l) => l.label === "202" && isFreshMultiRx(l)) || null,
+      rx246: rxLabs.find((l) => l.label === "246" && isFreshMultiRx(l)) || null,
     };
 
     let activeBnrText = "--.-";
@@ -8688,10 +8690,11 @@ async function ensureProfiles(force) {
     const chanInfo = dmeFreqToChannel(freqVal);
 
     const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
-    const curRx035 = rxLabs.find((l) => l.label === "035") || null;
-    const curRx201 = rxLabs.find((l) => l.label === "201") || null;
-    const curRx202 = rxLabs.find((l) => l.label === "202") || null;
-    const curRx246 = rxLabs.find((l) => l.label === "246") || null;
+    const isFreshRx = (l) => l && !l.stale && (l.age_ms == null || l.age_ms <= 2000);
+    const curRx035 = rxLabs.find((l) => l.label === "035" && isFreshRx(l)) || null;
+    const curRx201 = rxLabs.find((l) => l.label === "201" && isFreshRx(l)) || null;
+    const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l)) || null;
+    const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l)) || null;
 
     // Live ECHO comparison: NONE when no RX 035 or mode mismatch (e.g. CMM 1.2.4 SDI=03 -> DME falls back to STBY)
     let echoVal = "NONE";
@@ -9622,11 +9625,12 @@ async function ensureProfiles(force) {
     const rxBusObj = (s.rx && s.rx[rxCh]) || {};
     const rxLabs = rxBusObj.labels || [];
     const dmeByMode = rxBusObj.dme_by_mode || {};
+    const isFreshMultiRx = (l) => l && !l.stale && (l.age_ms == null || l.age_ms <= 2000);
     const fallbackRx = {
-      rx035: rxLabs.find((l) => l.label === "035") || null,
-      rx201: rxLabs.find((l) => l.label === "201") || null,
-      rx202: rxLabs.find((l) => l.label === "202") || null,
-      rx246: rxLabs.find((l) => l.label === "246") || null,
+      rx035: rxLabs.find((l) => l.label === "035" && isFreshMultiRx(l)) || null,
+      rx201: rxLabs.find((l) => l.label === "201" && isFreshMultiRx(l)) || null,
+      rx202: rxLabs.find((l) => l.label === "202" && isFreshMultiRx(l)) || null,
+      rx246: rxLabs.find((l) => l.label === "246" && isFreshMultiRx(l)) || null,
     };
     const activeTel = resolveDmeMultiRowTelemetry(activeRow, curLine, curLine, dmeByMode, fallbackRx, rxDispMode);
 
