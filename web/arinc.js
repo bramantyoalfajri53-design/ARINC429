@@ -8099,29 +8099,81 @@ async function ensureProfiles(force) {
       rightmostData = curRx246 ? (curRx246.data_text || "----") : "----";
     }
 
+    const decodeSingleRx035Row = (rx035) => {
+      if (!rx035) return null;
+      const p7 = (rx035.pads && rx035.pads !== "-")
+        ? String(rx035.pads).padStart(7, "0").slice(-7)
+        : (rx035.raw ? ((((parseInt(rx035.raw, 16) || Number(rx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
+      const mode = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7.slice(4, 7), 2)] || "STBY";
+      const navBits = parseInt(p7.slice(2, 4), 2);
+      const nav = navBits === 1 ? "ILS" : (navBits === 2 ? "MLS" : "VOR");
+      const disp = p7[1] === "1" ? "ON" : "OFF";
+      const ident = p7[0] === "1" ? "ON" : "OFF";
+      const rxF = rx035.eng_value != null ? Number(rx035.eng_value) : 108.0;
+      const ci = dmeFreqToChannel(isNaN(rxF) ? 108.0 : rxF);
+      const sdiNum = rx035.sdi != null ? Number(rx035.sdi) : 0;
+      return {
+        mode,
+        chan: dmeSingleState.dispChan ? `${ci.ch} ${ci.xy}` : (isNaN(rxF) ? "108.00" : rxF.toFixed(2)),
+        sdi: sdiNum === 0 ? "ALL" : String(sdiNum).padStart(2, "0"),
+        disp,
+        ident,
+        nav,
+      };
+    };
+    const showSingleStbyRow = Boolean(curRx035 && !curRx035.stale && echoNow === "NONE");
+    const singleRxRow = showSingleStbyRow ? decodeSingleRx035Row(curRx035) : null;
+
     const bnrCell = document.getElementById("s-cell-bnr-dist");
     if (bnrCell) {
-      bnrCell.textContent = displayedBnrDist;
-      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 ? "has-data" : ""}`;
+      bnrCell.textContent = showSingleStbyRow ? "" : displayedBnrDist;
+      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${!showSingleStbyRow && curRx202 ? "has-data" : ""}`;
     }
     const memCell = document.getElementById("s-cell-mem");
     if (memCell) {
-      memCell.textContent = memVal;
-      memCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && memVal !== "--" ? "has-data" : ""}`;
+      memCell.textContent = showSingleStbyRow ? "" : memVal;
+      memCell.className = `dme-cell-readonly dynapro-cell-readonly ${!showSingleStbyRow && curRx202 && memVal !== "--" ? "has-data" : ""}`;
     }
     const bfCell = document.getElementById("s-cell-bf");
     if (bfCell) {
-      bfCell.textContent = bfVal;
-      bfCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}`;
+      bfCell.textContent = showSingleStbyRow ? "" : bfVal;
+      bfCell.className = `dme-cell-readonly dynapro-cell-readonly ${!showSingleStbyRow && curRx202 && bfVal !== "--" ? "has-data" : ""}`;
     }
+    const deltaCell = document.getElementById("s-cell-delta");
+    if (deltaCell) deltaCell.textContent = showSingleStbyRow ? "" : "--";
     const rgtHdr = document.getElementById("s-hdr-rightmost");
     if (rgtHdr) rgtHdr.textContent = rightmostHeader;
     const rgtSubHdr = document.getElementById("s-subhdr-rightmost");
     if (rgtSubHdr) rgtSubHdr.textContent = rightmostHeader;
     const rgtCell = document.getElementById("s-cell-rightmost");
     if (rgtCell) {
-      rgtCell.textContent = rightmostData;
-      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}`;
+      rgtCell.textContent = showSingleStbyRow ? "" : rightmostData;
+      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${!showSingleStbyRow && (rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}`;
+    }
+
+    // Dynamic 2nd STBY / RX mismatch row (matches real JcAIR T1200 Single Mode: visible ONLY when ECHO=NONE & DME replies live)
+    const sStbyTr = document.getElementById("s-row-stby");
+    if (sStbyTr) {
+      sStbyTr.style.display = showSingleStbyRow ? "" : "none";
+      if (showSingleStbyRow && singleRxRow) {
+        const setStby = (id, v, cls) => {
+          const el0 = document.getElementById(id);
+          if (el0) {
+            el0.textContent = v;
+            if (cls != null) el0.className = cls;
+          }
+        };
+        setStby("s-stby-mode", singleRxRow.mode);
+        setStby("s-stby-chan", singleRxRow.chan);
+        setStby("s-stby-sdi", singleRxRow.sdi);
+        setStby("s-stby-disp", singleRxRow.disp);
+        setStby("s-stby-ident", singleRxRow.ident);
+        setStby("s-stby-nav", singleRxRow.nav);
+        setStby("s-stby-bnr", displayedBnrDist, `dme-cell-readonly dynapro-cell-readonly ${curRx202 ? "has-data" : ""}`);
+        setStby("s-stby-mem", memVal, `dme-cell-readonly dynapro-cell-readonly ${curRx202 && memVal !== "--" ? "has-data" : ""}`);
+        setStby("s-stby-bf", bfVal, `dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}`);
+        setStby("s-stby-bcd", rightmostData, `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}`);
+      }
     }
 
     // Synchronize Softkey 7 (BCD / IDENT)
@@ -8899,6 +8951,28 @@ async function ensureProfiles(force) {
       rightmostData = curRx246 ? (curRx246.data_text || "----") : "----";
     }
 
+    const showSingleStby0 = Boolean(curRx035 && !curRx035.stale && echoVal === "NONE");
+    let singleRxRow0 = null;
+    if (showSingleStby0) {
+      const p7 = (curRx035.pads && curRx035.pads !== "-")
+        ? String(curRx035.pads).padStart(7, "0").slice(-7)
+        : (curRx035.raw ? ((((parseInt(curRx035.raw, 16) || Number(curRx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
+      const rMode = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7.slice(4, 7), 2)] || "STBY";
+      const navBits = parseInt(p7.slice(2, 4), 2);
+      const rNav = navBits === 1 ? "ILS" : (navBits === 2 ? "MLS" : "VOR");
+      const rxF = curRx035.eng_value != null ? Number(curRx035.eng_value) : 108.0;
+      const ci0 = dmeFreqToChannel(isNaN(rxF) ? 108.0 : rxF);
+      const sdiNum0 = curRx035.sdi != null ? Number(curRx035.sdi) : 0;
+      singleRxRow0 = {
+        mode: rMode,
+        chan: dmeSingleState.dispChan ? `${ci0.ch} ${ci0.xy}` : (isNaN(rxF) ? "108.00" : rxF.toFixed(2)),
+        sdi: sdiNum0 === 0 ? "ALL" : String(sdiNum0).padStart(2, "0"),
+        disp: p7[1] === "1" ? "ON" : "OFF",
+        ident: p7[0] === "1" ? "ON" : "OFF",
+        nav: rNav,
+      };
+    }
+
     const p = el("div", "panel");
     p.innerHTML = `
       <div class="lru-toolbar">
@@ -8955,11 +9029,25 @@ async function ensureProfiles(force) {
                 <td class="clickable-cell" id="s-td-disp"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-disp">${dispVal}</span></td>
                 <td class="clickable-cell" id="s-td-ident"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-ident">${identVal}</span></td>
                 <td class="clickable-cell" id="s-td-nav"><span class="dme-cell-edit dynapro-cell-edit" id="s-cell-nav">${navVal}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && dispVal === "ON" ? "has-data" : ""}" id="s-cell-bnr-dist">${displayedBnrDist}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && memVal !== "--" ? "has-data" : ""}" id="s-cell-mem">${memVal}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}" id="s-cell-bf">${bfVal}</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-cell-delta">--</span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && dispVal === "ON") : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${!showSingleStby0 && curRx202 ? "has-data" : ""}" id="s-cell-bnr-dist">${showSingleStby0 ? "" : displayedBnrDist}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${!showSingleStby0 && curRx202 && memVal !== "--" ? "has-data" : ""}" id="s-cell-mem">${showSingleStby0 ? "" : memVal}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${!showSingleStby0 && curRx202 && bfVal !== "--" ? "has-data" : ""}" id="s-cell-bf">${showSingleStby0 ? "" : bfVal}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-cell-delta">${showSingleStby0 ? "" : "--"}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${!showSingleStby0 && (rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${showSingleStby0 ? "" : rightmostData}</span></td>
+              </tr>
+              <tr id="s-row-stby" style="${showSingleStby0 ? "" : "display:none;"}">
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"><strong id="s-stby-mode">${singleRxRow0 ? singleRxRow0.mode : "STBY"}</strong></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-stby-chan">${singleRxRow0 ? singleRxRow0.chan : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-stby-sdi">${singleRxRow0 ? singleRxRow0.sdi : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-stby-disp">${singleRxRow0 ? singleRxRow0.disp : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-stby-ident">${singleRxRow0 ? singleRxRow0.ident : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-stby-nav">${singleRxRow0 ? singleRxRow0.nav : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 ? "has-data" : ""}" id="s-stby-bnr">${showSingleStby0 ? displayedBnrDist : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && memVal !== "--" ? "has-data" : ""}" id="s-stby-mem">${showSingleStby0 ? memVal : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}" id="s-stby-bf">${showSingleStby0 ? bfVal : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}" id="s-stby-bcd">${showSingleStby0 ? rightmostData : ""}</span></td>
               </tr>
             </tbody>
           </table>
