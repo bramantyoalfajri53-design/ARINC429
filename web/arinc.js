@@ -2336,6 +2336,24 @@ function renderCfdsSlide6_8Normal(c, r, s, is48) {
   p.querySelector("#cfds-norm-back").onclick = () => switchCfdsSlide("op_mode_hub", r, s);
 }
 
+function scheduleCfdsQuickPolls() {
+  if (window._cfdsQuickPollTimers) {
+    window._cfdsQuickPollTimers.forEach((tid) => clearTimeout(tid));
+  }
+  window._cfdsQuickPollTimers = [220, 520, 950, 1500].map((delayMs) =>
+    setTimeout(async () => {
+      try {
+        const st = await api("/api/arinc/status");
+        if (st && st.cfds) {
+          patchCfdsRx(st);
+        }
+      } catch (e) {
+        /* ignore transient poll error */
+      }
+    }, delayMs)
+  );
+}
+
 function bindCfdsRefreshButton(p, s) {
   const btn = p.querySelector("#cfds-refresh-btn");
   if (!btn) return;
@@ -2351,6 +2369,7 @@ function bindCfdsRefreshButton(p, s) {
       if (res) {
         syncCfdsFromResponse(res, s, false);
         patchCfdsRx({ cfds: res });
+        scheduleCfdsQuickPolls();
       }
     } catch (e) {
       console.warn("CFDS refresh error:", e);
@@ -2392,6 +2411,7 @@ function attachCfdsMcduDelegation(p, r, s, lru) {
         if (box && res.last_tx_command) {
           box.innerHTML = `<span class="mono">LAST TX: KEY <strong>${escAttr(res.last_tx_command.key)}</strong> &nbsp;|&nbsp; LBL 227: <strong>${escAttr(res.last_tx_command.hex_32)}</strong> &nbsp;|&nbsp; TIME: ${escAttr(res.last_tx_command.time_str || '')}</span>`;
         }
+        scheduleCfdsQuickPolls();
       }
     } catch (e) {
       alert("Key transmission error: " + e.message);
