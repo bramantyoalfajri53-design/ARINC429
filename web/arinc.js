@@ -8049,11 +8049,15 @@ async function ensureProfiles(force) {
       }
     }
 
-    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT (numeric 0.00 when ECHO OK; NCD when ECHO NONE & SSM=NCD per CMM 1.2.4)
+    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT — honor real ARINC 429 SSM (NCD/FAIL/FT) per ARINC 709 & CMM 1.2.4 / 3.2.2 / 4.2.1
     const bnrSsm = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
     const bnrDist = !curRx202
       ? "--.--"
-      : (echoNow === "NONE" && bnrSsm === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
+      : (bnrSsm === "NCD" || bnrSsm === "FAIL" || bnrSsm === "FW")
+        ? (bnrSsm === "FW" ? "FAIL" : bnrSsm)
+        : (curRx202.eng_value != null
+          ? (bnrSsm === "FT" ? `${Number(curRx202.eng_value).toFixed(2)}T` : Number(curRx202.eng_value).toFixed(2))
+          : (bnrSsm === "FT" ? "FT" : "--.--"));
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8072,12 +8076,14 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && bcdSsm === "NCD" && (echoNow === "NONE" || !isDispOn)) {
-        rightmostData = "NCD";
+      if (curRx201 && (bcdSsm === "NCD" || bcdSsm === "FAIL" || bcdSsm === "FW")) {
+        rightmostData = bcdSsm === "FW" ? "FAIL" : bcdSsm;
       } else if (curRx201 && curRx201.eng_value != null && isDispOn) {
-        rightmostData = Number(curRx201.eng_value).toFixed(2);
+        rightmostData = bcdSsm === "FT"
+          ? `${Number(curRx201.eng_value).toFixed(2)}T`
+          : Number(curRx201.eng_value).toFixed(2);
       } else if (!isDispOn) {
-        rightmostData = curRx201 && bcdSsm === "NCD" ? "NCD" : "DISP OFF";
+        rightmostData = "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
@@ -8088,7 +8094,7 @@ async function ensureProfiles(force) {
     const bnrCell = document.getElementById("s-cell-bnr-dist");
     if (bnrCell) {
       bnrCell.textContent = displayedBnrDist;
-      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && isDispOn ? "has-data" : ""}`;
+      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 ? "has-data" : ""}`;
     }
     const memCell = document.getElementById("s-cell-mem");
     if (memCell) {
@@ -8107,7 +8113,7 @@ async function ensureProfiles(force) {
     const rgtCell = document.getElementById("s-cell-rightmost");
     if (rgtCell) {
       rgtCell.textContent = rightmostData;
-      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && isDispOn) : curRx246) ? "has-data" : ""}`;
+      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}`;
     }
 
     // Synchronize Softkey 7 (BCD / IDENT)
@@ -8717,7 +8723,11 @@ async function ensureProfiles(force) {
     const bnrSsm0 = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
     const bnrDist = !curRx202
       ? "--.--"
-      : (echoVal === "NONE" && bnrSsm0 === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
+      : (bnrSsm0 === "NCD" || bnrSsm0 === "FAIL" || bnrSsm0 === "FW")
+        ? (bnrSsm0 === "FW" ? "FAIL" : bnrSsm0)
+        : (curRx202.eng_value != null
+          ? (bnrSsm0 === "FT" ? `${Number(curRx202.eng_value).toFixed(2)}T` : Number(curRx202.eng_value).toFixed(2))
+          : (bnrSsm0 === "FT" ? "FT" : "--.--"));
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8734,12 +8744,14 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm0 = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && bcdSsm0 === "NCD" && (echoVal === "NONE" || dispVal === "OFF")) {
-        rightmostData = "NCD";
+      if (curRx201 && (bcdSsm0 === "NCD" || bcdSsm0 === "FAIL" || bcdSsm0 === "FW")) {
+        rightmostData = bcdSsm0 === "FW" ? "FAIL" : bcdSsm0;
       } else if (curRx201 && curRx201.eng_value != null && dispVal !== "OFF") {
-        rightmostData = Number(curRx201.eng_value).toFixed(2);
+        rightmostData = bcdSsm0 === "FT"
+          ? `${Number(curRx201.eng_value).toFixed(2)}T`
+          : Number(curRx201.eng_value).toFixed(2);
       } else if (dispVal === "OFF") {
-        rightmostData = curRx201 && bcdSsm0 === "NCD" ? "NCD" : "DISP OFF";
+        rightmostData = "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
