@@ -2733,6 +2733,9 @@ class ArincSession:
             wire_cmd = int(last.get("wire_command_code", last.get("command_code", 0x05)))
             self._cfds_idle_at = None
             self._update_cfds_label227_inplace_locked(wire_cmd, False)
+            if wire_cmd == 0x04:
+                # JcAIR T1200 RESET/LOGOFF (EOT 0x04009097): hold ~250ms then return cleanly to IDLE (0x00009097)
+                self._cfds_idle_at = time.time() + 0.25
             return res
 
     def set_cfds_channels(self, **kwargs: Any) -> dict[str, Any]:

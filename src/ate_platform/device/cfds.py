@@ -1330,6 +1330,10 @@ class CfdsProtocolManager:
                 cmd_code, wire_cmd = 0x12, 0x12
             elif k == "SP":
                 cmd_code, wire_cmd = 0x20, 0x20
+            elif k in ("ENTER", "ENT", "CR"):
+                cmd_code, wire_cmd = 0x0D, 0x0D
+            elif k in ("RESET", "LOGOFF", "EOT"):
+                cmd_code, wire_cmd = 0x04, 0x04
             elif len(k) == 1:
                 cmd_code = wire_cmd = ord(k) & 0x7F
 

@@ -2399,12 +2399,89 @@ function attachCfdsMcduDelegation(p, r, s, lru) {
   });
 }
 
+function bindCfdsHwKeys(p, r, s, lru) {
+  const enterBtn = p.querySelector("#cfds-btn-enter");
+  const resetBtn = p.querySelector("#cfds-btn-reset");
+
+  if (!window._cfdsEnterKeyListenerInstalled) {
+    window._cfdsEnterKeyListenerInstalled = true;
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" || ev.repeat) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl ? activeEl.tagName : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const modalRoot = document.getElementById("modal-root");
+      if (modalRoot && !modalRoot.hidden) return;
+      const btn = document.getElementById("cfds-btn-enter");
+      if (!btn || !btn.offsetParent) return;
+      ev.preventDefault();
+      btn.focus();
+      btn.classList.add("pressed", "momentary-press");
+      setTimeout(() => btn.classList.remove("pressed", "momentary-press"), 220);
+      btn.click();
+    });
+  }
+
+  if (enterBtn) {
+    enterBtn.addEventListener("click", () => {
+      enterBtn.classList.add("pressed", "momentary-press");
+      setTimeout(() => enterBtn.classList.remove("pressed", "momentary-press"), 220);
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.onclick = async () => {
+      const now = Date.now();
+      const armed = Boolean(cfdsState._resetArmedUntil && now <= cfdsState._resetArmedUntil);
+      resetBtn.classList.add("pressed", "momentary-press");
+      setTimeout(() => resetBtn.classList.remove("pressed", "momentary-press"), 220);
+
+      try {
+        await api("/api/arinc/cfds/key", {
+          method: "POST",
+          body: JSON.stringify({ key: "RESET", lru_code: lru.code }),
+        });
+      } catch (e) {
+        console.warn("CFDS reset/logoff error:", e);
+      }
+
+      if (armed) {
+        // 2nd press within 1.5s -> JcAIR T1200 RESET: Logoff + reset CDU to Opening Page (Mode Select)
+        cfdsState._resetArmedUntil = 0;
+        if (cfdsState._resetTimer) {
+          clearTimeout(cfdsState._resetTimer);
+          cfdsState._resetTimer = null;
+        }
+        resetBtn.classList.remove("reset-armed");
+        cfdsState.mcduLines = Array(14).fill("");
+        cfdsState.mcduHasData = false;
+        cfdsState.currentSlide = "menu";
+        goModeSelect();
+        return;
+      }
+
+      // 1st press -> Send Logoff (EOT 0x04) & arm 1.5s double-press window like real JcAIR T1200
+      cfdsState._resetArmedUntil = now + 1500;
+      resetBtn.classList.add("reset-armed");
+      const st = document.getElementById("cfds-mcdu-status");
+      if (st) st.textContent = "RESET (1/2): LOGOFF SENT — PRESS RESET AGAIN WITHIN 1.5s FOR OPENING PAGE";
+      if (cfdsState._resetTimer) clearTimeout(cfdsState._resetTimer);
+      cfdsState._resetTimer = setTimeout(() => {
+        cfdsState._resetArmedUntil = 0;
+        const rb = document.getElementById("cfds-btn-reset");
+        if (rb) rb.classList.remove("reset-armed");
+      }, 1550);
+    };
+  }
+}
+
 // --------------------------------------------------------------------
 // SLIDE 7: MENU MODE ABD0018 (Figure 53)
 // --------------------------------------------------------------------
 function renderCfdsSlide7Menu0018(c, r, s) {
   const p = el("div", "cfds-card-box");
   const lru = cfdsState.selectedLru;
+  const lskGridRows = [3, 5, 7, 9, 11, 13];
 
   p.innerHTML = `
     <div class="cfds-header-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap">
@@ -2417,12 +2494,12 @@ function renderCfdsSlide7Menu0018(c, r, s) {
       </div>
     </div>
 
-    <!-- MCDU Screen Layout with Left and Right LSKs -->
+    <!-- MCDU Screen Layout with Left and Right LSKs (Exact 14-Row Grid Alignment) -->
     <div class="cfds-mcdu-surround">
-      <!-- Left LSK Column (1..6) -->
+      <!-- Left LSK Column (1..6 aligned to MCDU rows 2,4,6,8,10,12) -->
       <div class="cfds-lsk-col left">
-        ${['1', '2', '3', '4', '5', '6'].map(k => `
-          <button type="button" class="cfds-lsk-btn" data-key="${k}">
+        ${['1', '2', '3', '4', '5', '6'].map((k, idx) => `
+          <button type="button" class="cfds-lsk-btn" data-key="${k}" style="grid-row:${lskGridRows[idx]};">
             <span class="lsk-label">&lt; ${k}</span>
           </button>
         `).join("")}
@@ -2439,17 +2516,28 @@ function renderCfdsSlide7Menu0018(c, r, s) {
         `}
       </div>
 
-      <!-- Right LSK Column (NXT on top, then A..F) -->
+      <!-- Right LSK Column (NXT on row 1, then A..F aligned to rows 2,4,6,8,10,12) -->
       <div class="cfds-lsk-col right">
-        <button type="button" class="cfds-lsk-btn nxt-btn" data-key="NXT">
+        <button type="button" class="cfds-lsk-btn nxt-btn" data-key="NXT" style="grid-row:1;">
           <span class="lsk-label">NXT &gt;</span>
         </button>
-        ${['A', 'B', 'C', 'D', 'E', 'F'].map(k => `
-          <button type="button" class="cfds-lsk-btn" data-key="${k}">
+        ${['A', 'B', 'C', 'D', 'E', 'F'].map((k, idx) => `
+          <button type="button" class="cfds-lsk-btn" data-key="${k}" style="grid-row:${lskGridRows[idx]};">
             <span class="lsk-label">${k} &gt;</span>
           </button>
         `).join("")}
       </div>
+    </div>
+
+    <!-- JcAIR Hardware Keypad Controls (ENTER & RESET) -->
+    <div class="cfds-hw-keys-bar">
+      <button type="button" class="cfds-hw-btn enter-btn" id="cfds-btn-enter" data-key="ENTER" title="Klik atau tekan tombol Enter di keyboard">
+        <span>ENTER &#8629;</span>
+      </button>
+      <button type="button" class="cfds-hw-btn reset-btn" id="cfds-btn-reset" title="Tekan 1x = Logoff BITE, Tekan 2x cepat (<1.5s) = Reset ke Opening Page (seperti JcAIR T1200)">
+        <span>RESET</span>
+        <span class="hw-hint">(2&times; Main)</span>
+      </button>
     </div>
 
     <!-- Status Line -->
@@ -2463,9 +2551,10 @@ function renderCfdsSlide7Menu0018(c, r, s) {
   `;
   c.appendChild(p);
 
-  // Event delegation for all LSK buttons & Refresh
+  // Event delegation for all LSK buttons, ENTER/RESET hardware keys & Refresh
   attachCfdsMcduDelegation(p, r, s, lru);
   bindCfdsRefreshButton(p, s);
+  bindCfdsHwKeys(p, r, s, lru);
 
   p.querySelector("#cfds-menu-back").onclick = () => switchCfdsSlide("op_mode_hub", r, s);
 }
@@ -2476,6 +2565,7 @@ function renderCfdsSlide7Menu0018(c, r, s) {
 function renderCfdsSlide9Interactive0048(c, r, s) {
   const p = el("div", "cfds-card-box");
   const lru = cfdsState.selectedLru;
+  const lskGridRows = [3, 5, 7, 9, 11, 13];
 
   p.innerHTML = `
     <div class="cfds-header-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap">
@@ -2489,11 +2579,11 @@ function renderCfdsSlide9Interactive0048(c, r, s) {
     </div>
 
     <div class="cfds-interactive-workbench">
-      <!-- Left: 14x24 MCDU Screen flanked by 1L..6L and 1R..6R -->
+      <!-- Left: 14x24 MCDU Screen flanked by 1L..6L and 1R..6R (Exact 14-Row Grid Alignment) -->
       <div class="cfds-mcdu-flanked">
         <div class="cfds-lsk-col left">
-          ${['1L', '2L', '3L', '4L', '5L', '6L'].map(k => `
-            <button type="button" class="cfds-lsk-btn" data-key="${k}">
+          ${['1L', '2L', '3L', '4L', '5L', '6L'].map((k, idx) => `
+            <button type="button" class="cfds-lsk-btn" data-key="${k}" style="grid-row:${lskGridRows[idx]};">
               <span class="lsk-label">&lt; ${k}</span>
             </button>
           `).join("")}
@@ -2510,8 +2600,8 @@ function renderCfdsSlide9Interactive0048(c, r, s) {
         </div>
 
         <div class="cfds-lsk-col right">
-          ${['1R', '2R', '3R', '4R', '5R', '6R'].map(k => `
-            <button type="button" class="cfds-lsk-btn" data-key="${k}">
+          ${['1R', '2R', '3R', '4R', '5R', '6R'].map((k, idx) => `
+            <button type="button" class="cfds-lsk-btn" data-key="${k}" style="grid-row:${lskGridRows[idx]};">
               <span class="lsk-label">${k} &gt;</span>
             </button>
           `).join("")}
@@ -2547,6 +2637,16 @@ function renderCfdsSlide9Interactive0048(c, r, s) {
           <button type="button" class="cfds-kpd-btn" data-key="0">0 / R</button>
           <button type="button" class="cfds-kpd-btn" data-key="+/-">+/-</button>
         </div>
+
+        <div class="cfds-hw-keys-bar" style="margin-top:10px;margin-bottom:0;">
+          <button type="button" class="cfds-hw-btn enter-btn" id="cfds-btn-enter" data-key="ENTER" title="Klik atau tekan tombol Enter di keyboard">
+            <span>ENTER &#8629;</span>
+          </button>
+          <button type="button" class="cfds-hw-btn reset-btn" id="cfds-btn-reset" title="Tekan 1x = Logoff BITE, Tekan 2x cepat (<1.5s) = Reset ke Opening Page">
+            <span>RESET</span>
+            <span class="hw-hint">(2&times; Main)</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -2565,9 +2665,10 @@ function renderCfdsSlide9Interactive0048(c, r, s) {
   `;
   c.appendChild(p);
 
-  // Event delegation for LSKs, Function Keys, Keypad & Refresh
+  // Event delegation for LSKs, Function Keys, Keypad, ENTER/RESET & Refresh
   attachCfdsMcduDelegation(p, r, s, lru);
   bindCfdsRefreshButton(p, s);
+  bindCfdsHwKeys(p, r, s, lru);
 
   p.querySelector("#cfds-inter-back").onclick = () => switchCfdsSlide("op_mode_hub", r, s);
 }
