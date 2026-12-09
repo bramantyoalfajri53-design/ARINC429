@@ -8009,9 +8009,13 @@ async function ensureProfiles(force) {
     const curRx202 = rxLabs.find((l) => l.label === "202" && isFreshRx(l, 1500)) || null;
     const curRx246 = rxLabs.find((l) => l.label === "246" && isFreshRx(l, 2000)) || null;
 
-    // 1. Echo cell (#s-cell-echo) — CMM 1.2.4: NONE when DME falls back to STBY (mode mismatch e.g. SDI=03) or no RX 035
+    // 1. Echo cell (#s-cell-echo) — CMM 1.2.4 & 11.4: NONE when DME falls back to STBY or FT/NCD/FAIL (SSM mismatch) or no RX 035
     const getRx035Mode = (rx035) => {
       if (!rx035) return "";
+      const ssm035 = String(rx035.ssm || "").toUpperCase();
+      if (ssm035 === "FT" || ssm035 === "NCD" || ssm035 === "FAIL" || ssm035 === "FW") {
+        return ssm035 === "FW" ? "FAIL" : ssm035;
+      }
       const p7 = (rx035.pads && rx035.pads !== "-")
         ? String(rx035.pads).padStart(7, "0").slice(-7)
         : (rx035.raw ? ((((parseInt(rx035.raw, 16) || Number(rx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
@@ -8104,7 +8108,7 @@ async function ensureProfiles(force) {
       const p7 = (rx035.pads && rx035.pads !== "-")
         ? String(rx035.pads).padStart(7, "0").slice(-7)
         : (rx035.raw ? ((((parseInt(rx035.raw, 16) || Number(rx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
-      const mode = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7.slice(4, 7), 2)] || "STBY";
+      const mode = getRx035Mode(rx035) || "STBY";
       const navBits = parseInt(p7.slice(2, 4), 2);
       const nav = navBits === 1 ? "ILS" : (navBits === 2 ? "MLS" : "VOR");
       const disp = p7[1] === "1" ? "ON" : "OFF";
@@ -8295,14 +8299,23 @@ async function ensureProfiles(force) {
 
   function resolveDmeMultiStbyTelemetry(dmeByMode, fallbackRx, rxDispMode) {
     const mStby = (dmeByMode && dmeByMode["STBY"]) || null;
-    const fb035Text = fallbackRx && fallbackRx.rx035 && fallbackRx.rx035.data ? String(fallbackRx.rx035.data).toUpperCase() : "";
-    const isFbStby = /\bSTBY\b/.test(fb035Text);
-    const s035 = (mStby && mStby["035"]) || (isFbStby ? fallbackRx.rx035 : null);
+    const fb035 = fallbackRx && fallbackRx.rx035 ? fallbackRx.rx035 : null;
+    const fb035Text = fb035 && fb035.data ? String(fb035.data).toUpperCase() : "";
+    const fb035Ssm = fb035 ? String(fb035.ssm || "").toUpperCase() : "";
+    const isFbSpecial = /\bSTBY\b/.test(fb035Text) || fb035Ssm === "FT" || fb035Ssm === "NCD" || fb035Ssm === "FAIL" || fb035Ssm === "FW";
+    const s035 = (mStby && mStby["035"]) || (isFbSpecial ? fb035 : null);
     if (!s035) return { active: false };
-    const s202 = (mStby && mStby["202"]) || (isFbStby ? fallbackRx.rx202 : null);
-    const s201 = (mStby && mStby["201"]) || (isFbStby ? fallbackRx.rx201 : null);
-    const s246 = (mStby && mStby["246"]) || (isFbStby ? fallbackRx.rx246 : null);
+    const s202 = (mStby && mStby["202"]) || (isFbSpecial ? fallbackRx.rx202 : null);
+    const s201 = (mStby && mStby["201"]) || (isFbSpecial ? fallbackRx.rx201 : null);
+    const s246 = (mStby && mStby["246"]) || (isFbSpecial ? fallbackRx.rx246 : null);
 
+    const s035Ssm = String(s035.ssm || "").toUpperCase();
+    let modeStr = "STBY";
+    if (s035Ssm === "FT" || s035Ssm === "NCD" || s035Ssm === "FAIL" || s035Ssm === "FW") {
+      modeStr = s035Ssm === "FW" ? "FAIL" : s035Ssm;
+    } else if (s035.mode) {
+      modeStr = String(s035.mode).toUpperCase();
+    }
     const rxF = s035.freq_mhz != null ? Number(s035.freq_mhz) : (s035.eng_value != null ? Number(s035.eng_value) : 108.0);
     const ci = dmeFreqToChannel(isNaN(rxF) ? 108.0 : rxF);
     const sdiNum = s035.sdi != null ? Number(s035.sdi) : 0;
@@ -8348,6 +8361,7 @@ async function ensureProfiles(force) {
 
     return {
       active: true,
+      mode: modeStr,
       chan: `${ci.ch} ${ci.xy}`,
       sdi: sdiStr,
       disp: dispStr,
@@ -8498,6 +8512,7 @@ async function ensureProfiles(force) {
             if (cls != null) el0.className = cls;
           }
         };
+        setTxt("m-stby-mode", stby.mode || "STBY");
         setTxt("m-stby-chan", stby.chan);
         setTxt("m-stby-sdi", stby.sdi);
         setTxt("m-stby-disp", stby.disp);
@@ -8891,7 +8906,10 @@ async function ensureProfiles(force) {
       const p7r = (curRx035.pads && curRx035.pads !== "-")
         ? String(curRx035.pads).padStart(7, "0").slice(-7)
         : (curRx035.raw ? ((((parseInt(curRx035.raw, 16) || Number(curRx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
-      const rxMode0 = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7r.slice(4, 7), 2)] || "";
+      const ssmR0 = String(curRx035.ssm || "").toUpperCase();
+      const rxMode0 = (ssmR0 === "FT" || ssmR0 === "NCD" || ssmR0 === "FAIL" || ssmR0 === "FW")
+        ? (ssmR0 === "FW" ? "FAIL" : ssmR0)
+        : (["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7r.slice(4, 7), 2)] || "");
       const sdiMismatch0 = (Number(sdiVal || 0) !== 0 && Number(curRx035.sdi || 0) !== Number(sdiVal || 0));
       if (!sdiMismatch0 && (!rxMode0 || rxMode0 === String(modeVal).toUpperCase())) {
         const rxFreq = curRx035.eng_value != null ? Number(curRx035.eng_value) : null;
@@ -8957,7 +8975,10 @@ async function ensureProfiles(force) {
       const p7 = (curRx035.pads && curRx035.pads !== "-")
         ? String(curRx035.pads).padStart(7, "0").slice(-7)
         : (curRx035.raw ? ((((parseInt(curRx035.raw, 16) || Number(curRx035.raw)) >> 10) & 0x7F) >>> 0).toString(2).padStart(7, "0") : "0000000");
-      const rMode = ["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7.slice(4, 7), 2)] || "STBY";
+      const ssm035_0 = String(curRx035.ssm || "").toUpperCase();
+      const rMode = (ssm035_0 === "FT" || ssm035_0 === "NCD" || ssm035_0 === "FAIL" || ssm035_0 === "FW")
+        ? (ssm035_0 === "FW" ? "FAIL" : ssm035_0)
+        : (["STBY", "DF1", "DF2", "DF3", "DF4", "DF5", "SCAN", "UND"][parseInt(p7.slice(4, 7), 2)] || "STBY");
       const navBits = parseInt(p7.slice(2, 4), 2);
       const rNav = navBits === 1 ? "ILS" : (navBits === 2 ? "MLS" : "VOR");
       const rxF = curRx035.eng_value != null ? Number(curRx035.eng_value) : 108.0;
@@ -9941,7 +9962,7 @@ async function ensureProfiles(force) {
               `;}).join("")}
               <tr id="m-row-stby" style="${stbyInit.active ? "" : "display:none;"}">
                 <td><span class="dme-cell-readonly dynapro-cell-readonly"></span></td>
-                <td><span class="dme-cell-readonly dynapro-cell-readonly"><strong>STBY</strong></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"><strong id="m-stby-mode">${stbyInit.active ? (stbyInit.mode || "STBY") : "STBY"}</strong></span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-chan">${stbyInit.active ? stbyInit.chan : ""}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-sdi">${stbyInit.active ? stbyInit.sdi : ""}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-disp">${stbyInit.active ? stbyInit.disp : ""}</span></td>
