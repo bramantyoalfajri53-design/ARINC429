@@ -8139,10 +8139,25 @@ async function ensureProfiles(force) {
     const m201 = (mData && mData["201"]) || null;
     const m246 = (mData && mData["246"]) || null;
 
-    // 1. ECHO (per-DF-mode DF1..DF5, falls back to latest 035 on active row)
+    // Only allow fallbackRx when fallbackRx is NOT reporting another mode (e.g. STBY 17X must never bleed onto DF1 as ERR)
+    const fb035Text = fallbackRx && fallbackRx.rx035 && fallbackRx.rx035.data ? String(fallbackRx.rx035.data).toUpperCase() : "";
+    const fbModeMatch = fb035Text.match(/\b(DF[1-5]|SCAN|STBY)\b/);
+    const fbMode = fbModeMatch ? fbModeMatch[1] : "";
+    const allowFallback = !fbMode || fbMode === r.mode;
+
+    // 1. ECHO (per-DF-mode DF1..DF5; SCAN leaves ECHO blank and displays reported scan channel per CMM 12.3)
     let echoVal = r.mode === "SCAN" ? "" : "NONE";
-    if (r.mode !== "SCAN") {
-      const rx035 = m035 || (isCur ? fallbackRx.rx035 : null);
+    let scanChan = "";
+    if (r.mode === "SCAN") {
+      if (m035) {
+        const rxF = m035.freq_mhz != null ? Number(m035.freq_mhz) : null;
+        if (rxF != null && !isNaN(rxF)) {
+          const ci = dmeFreqToChannel(rxF);
+          scanChan = `${ci.ch} ${ci.xy}`;
+        }
+      }
+    } else {
+      const rx035 = m035 || (isCur && allowFallback ? fallbackRx.rx035 : null);
       if (rx035) {
         const rxF = rx035.freq_mhz != null
           ? Number(rx035.freq_mhz)
@@ -8155,13 +8170,13 @@ async function ensureProfiles(force) {
       }
     }
 
-    // 2. BNR DIST / MEM / B/F (exact JcAIR display: "0.01" when NML, "NCD" when NCD, "OFF", "F")
-    const r202 = m202 || (isCur ? fallbackRx.rx202 : null);
-    let bnrVal = r.mode === "SCAN" ? "" : "--.-";
-    let memVal = r.mode === "SCAN" ? "" : "--";
-    let bfVal = r.mode === "SCAN" ? "" : "--";
+    // 2. BNR DIST / MEM / B/F (exact JcAIR display: blank when ECHO NONE, "200.00" when NML, "NCD"/"FAIL"/"0.00T" per SSM)
+    const r202 = m202 || (r.mode !== "SCAN" && isCur && allowFallback ? fallbackRx.rx202 : null);
+    let bnrVal = "";
+    let memVal = "";
+    let bfVal = "";
     let hasBnr = false;
-    if (r.mode !== "SCAN" && r202) {
+    if (r202) {
       const ssm = String(r202.ssm || "").toUpperCase();
       if (ssm === "FAIL" || ssm === "FW") {
         bnrVal = "FAIL";
@@ -8194,7 +8209,7 @@ async function ensureProfiles(force) {
     let hasBcd = false;
     if (r.mode !== "SCAN") {
       if (rxDispMode === "BCD") {
-        const r201 = m201 || (i === 0 ? fallbackRx.rx201 : null);
+        const r201 = m201 || (i === 0 && allowFallback ? fallbackRx.rx201 : null);
         if (r201) {
           const ssm201 = String(r201.ssm || "").toUpperCase();
           if (ssm201 === "FAIL" || ssm201 === "FW") {
@@ -8213,11 +8228,9 @@ async function ensureProfiles(force) {
             bcdVal = Number(r201.eng_value).toFixed(2);
             hasBcd = true;
           }
-        } else if (isCur && r.disp !== "OFF") {
-          bcdVal = "No BCD";
         }
       } else {
-        const r246 = m246 || (i === 0 ? fallbackRx.rx246 : null);
+        const r246 = m246 || (i === 0 && allowFallback ? fallbackRx.rx246 : null);
         if (r246 && r246.data_text) {
           bcdVal = r246.data_text;
           hasBcd = true;
@@ -8225,7 +8238,76 @@ async function ensureProfiles(force) {
       }
     }
 
-    return { echoVal, bnrVal, memVal, bfVal, bcdVal, hasBnr, hasBcd };
+    return { echoVal, scanChan, bnrVal, memVal, bfVal, bcdVal, hasBnr, hasBcd };
+  }
+
+  function resolveDmeMultiStbyTelemetry(dmeByMode, fallbackRx, rxDispMode) {
+    const mStby = (dmeByMode && dmeByMode["STBY"]) || null;
+    const fb035Text = fallbackRx && fallbackRx.rx035 && fallbackRx.rx035.data ? String(fallbackRx.rx035.data).toUpperCase() : "";
+    const isFbStby = /\bSTBY\b/.test(fb035Text);
+    const s035 = (mStby && mStby["035"]) || (isFbStby ? fallbackRx.rx035 : null);
+    if (!s035) return { active: false };
+    const s202 = (mStby && mStby["202"]) || (isFbStby ? fallbackRx.rx202 : null);
+    const s201 = (mStby && mStby["201"]) || (isFbStby ? fallbackRx.rx201 : null);
+    const s246 = (mStby && mStby["246"]) || (isFbStby ? fallbackRx.rx246 : null);
+
+    const rxF = s035.freq_mhz != null ? Number(s035.freq_mhz) : (s035.eng_value != null ? Number(s035.eng_value) : 108.0);
+    const ci = dmeFreqToChannel(isNaN(rxF) ? 108.0 : rxF);
+    const sdiNum = s035.sdi != null ? Number(s035.sdi) : 0;
+    const sdiStr = sdiNum === 0 ? "ALL" : String(sdiNum).padStart(2, "0");
+    const dispStr = s035.disp ? "ON" : "OFF";
+    const identStr = s035.ident ? "ON" : "OFF";
+
+    let bnrVal = "";
+    let memVal = "";
+    let bfVal = "";
+    let hasBnr = false;
+    if (s202) {
+      const ssm = String(s202.ssm || "").toUpperCase();
+      if (ssm === "FAIL" || ssm === "FW") { bnrVal = "FAIL"; hasBnr = true; }
+      else if (ssm === "NCD") { bnrVal = "NCD"; hasBnr = true; }
+      else if (ssm === "FT") { bnrVal = s202.eng_value != null ? `${Number(s202.eng_value).toFixed(2)}T` : "0.00T"; hasBnr = true; }
+      else if (s202.eng_value != null) { bnrVal = Number(s202.eng_value).toFixed(2); hasBnr = true; }
+      memVal = s202.mem || "--";
+      bfVal = s202.bf || "--";
+      if ((memVal === "--" || bfVal === "--") && s202.raw) {
+        const rn = parseInt(s202.raw, 16) || Number(s202.raw);
+        if (!isNaN(rn)) {
+          if (memVal === "--") memVal = ((rn >>> 10) & 1) ? "ON" : "OFF";
+          if (bfVal === "--") bfVal = ((rn >>> 11) & 1) ? "F" : "B";
+        }
+      }
+    }
+
+    let bcdVal = "";
+    let hasBcd = false;
+    if (rxDispMode === "BCD") {
+      if (s201) {
+        const ssm201 = String(s201.ssm || "").toUpperCase();
+        if (ssm201 === "FAIL" || ssm201 === "FW") { bcdVal = "No BCD"; }
+        else if (ssm201 === "NCD") { bcdVal = "NCD"; hasBcd = true; }
+        else if (ssm201 === "FT") { bcdVal = s201.eng_value != null ? `${Number(s201.eng_value).toFixed(2)}T` : "0.00T"; hasBcd = true; }
+        else if (s201.eng_value != null) { bcdVal = Number(s201.eng_value).toFixed(2); hasBcd = true; }
+      }
+    } else if (s246 && s246.data_text) {
+      bcdVal = s246.data_text;
+      hasBcd = true;
+    }
+
+    return {
+      active: true,
+      chan: `${ci.ch} ${ci.xy}`,
+      sdi: sdiStr,
+      disp: dispStr,
+      ident: identStr,
+      nav: "VOR",
+      bnrVal,
+      memVal,
+      bfVal,
+      bcdVal,
+      hasBnr,
+      hasBcd,
+    };
   }
 
   function patchDmeMultiRx(s) {
@@ -8309,7 +8391,7 @@ async function ensureProfiles(force) {
       if (modeEl) modeEl.innerHTML = `<strong>${r.mode}</strong>`;
 
       const chanEl = document.getElementById(`m-cell-chan-${i}`);
-      if (chanEl) chanEl.textContent = r.mode === "SCAN" ? "" : `${r.ch} ${r.xy}`;
+      if (chanEl) chanEl.textContent = r.mode === "SCAN" ? (tel.scanChan || "") : `${r.ch} ${r.xy}`;
 
       const sdiEl = document.getElementById(`m-cell-sdi-${i}`);
       if (sdiEl) sdiEl.textContent = r.sdi === 0 ? "ALL" : String(r.sdi).padStart(2, "0");
@@ -8348,6 +8430,31 @@ async function ensureProfiles(force) {
       if (bcdEl) {
         bcdEl.textContent = tel.bcdVal;
         bcdEl.className = `dme-cell-readonly dynapro-cell-readonly ${tel.hasBcd ? "has-data" : ""}`;
+      }
+    }
+
+    // 3b. Dynamic 7th STBY row (matches real JcAIR T1200 Multi Mode when DME falls back to STBY 17X)
+    const stby = resolveDmeMultiStbyTelemetry(dmeByMode, fallbackRx, rxDispMode);
+    const stbyRow = document.getElementById("m-row-stby");
+    if (stbyRow) {
+      stbyRow.style.display = stby.active ? "" : "none";
+      if (stby.active) {
+        const setTxt = (id, v, cls) => {
+          const el0 = document.getElementById(id);
+          if (el0) {
+            el0.textContent = v;
+            if (cls != null) el0.className = cls;
+          }
+        };
+        setTxt("m-stby-chan", stby.chan);
+        setTxt("m-stby-sdi", stby.sdi);
+        setTxt("m-stby-disp", stby.disp);
+        setTxt("m-stby-ident", stby.ident);
+        setTxt("m-stby-nav", stby.nav);
+        setTxt("m-stby-bnr", stby.bnrVal, `dme-cell-readonly dynapro-cell-readonly ${stby.hasBnr ? "has-data" : ""}`);
+        setTxt("m-stby-mem", stby.memVal, `dme-cell-readonly dynapro-cell-readonly ${stby.hasBnr && stby.memVal !== "--" ? "has-data" : ""}`);
+        setTxt("m-stby-bf", stby.bfVal, `dme-cell-readonly dynapro-cell-readonly ${stby.hasBnr && stby.bfVal !== "--" ? "has-data" : ""}`);
+        setTxt("m-stby-bcd", stby.bcdVal, `dme-cell-readonly dynapro-cell-readonly ${stby.hasBcd ? "has-data" : ""}`);
       }
     }
 
@@ -9675,6 +9782,7 @@ async function ensureProfiles(force) {
       rx246: rxLabs.find((l) => l.label === "246" && isFreshMultiRx(l)) || null,
     };
     const activeTel = resolveDmeMultiRowTelemetry(activeRow, curLine, curLine, dmeByMode, fallbackRx, rxDispMode);
+    const stbyInit = resolveDmeMultiStbyTelemetry(dmeByMode, fallbackRx, rxDispMode);
 
     const p = el("div", "panel");
     p.innerHTML = `
@@ -9731,7 +9839,7 @@ async function ensureProfiles(force) {
                 <tr data-line="${i}" class="${i === curLine ? "active-line" : ""}" style="cursor:pointer;">
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="echo" data-idx="${i}" id="m-cell-echo-${i}" style="${echoColorStyle}">${tel.echoVal}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="mode" data-idx="${i}" id="m-cell-mode-${i}"><strong>${rRow.mode}</strong></span></td>
-                  <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="chan" data-idx="${i}" id="m-cell-chan-${i}">${rRow.mode === "SCAN" ? "" : `${rRow.ch} ${rRow.xy}`}</span></td>
+                  <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="chan" data-idx="${i}" id="m-cell-chan-${i}">${rRow.mode === "SCAN" ? (tel.scanChan || "") : `${rRow.ch} ${rRow.xy}`}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="sdi" data-idx="${i}" id="m-cell-sdi-${i}">${rRow.sdi === 0 ? "ALL" : String(rRow.sdi).padStart(2, "0")}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="disp" data-idx="${i}" id="m-cell-disp-${i}">${rRow.disp}</span></td>
                   <td><span class="dme-cell-edit dynapro-cell-edit" data-edit="ident" data-idx="${i}" id="m-cell-ident-${i}">${rRow.ident}</span></td>
@@ -9743,6 +9851,20 @@ async function ensureProfiles(force) {
                   <td><span class="dme-cell-readonly dynapro-cell-readonly ${tel.hasBcd ? "has-data" : ""}" id="m-cell-bcd-${i}">${tel.bcdVal}</span></td>
                 </tr>
               `;}).join("")}
+              <tr id="m-row-stby" style="${stbyInit.active ? "" : "display:none;"}">
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"><strong>STBY</strong></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-chan">${stbyInit.active ? stbyInit.chan : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-sdi">${stbyInit.active ? stbyInit.sdi : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-disp">${stbyInit.active ? stbyInit.disp : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-ident">${stbyInit.active ? stbyInit.ident : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly" id="m-stby-nav">${stbyInit.active ? stbyInit.nav : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${stbyInit.hasBnr ? "has-data" : ""}" id="m-stby-bnr">${stbyInit.active ? stbyInit.bnrVal : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${stbyInit.hasBnr && stbyInit.memVal !== "--" ? "has-data" : ""}" id="m-stby-mem">${stbyInit.active ? stbyInit.memVal : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${stbyInit.hasBnr && stbyInit.bfVal !== "--" ? "has-data" : ""}" id="m-stby-bf">${stbyInit.active ? stbyInit.bfVal : ""}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly"></span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${stbyInit.hasBcd ? "has-data" : ""}" id="m-stby-bcd">${stbyInit.active ? stbyInit.bcdVal : ""}</span></td>
+              </tr>
             </tbody>
           </table>
 
