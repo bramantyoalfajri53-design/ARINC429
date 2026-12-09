@@ -8049,15 +8049,11 @@ async function ensureProfiles(force) {
       }
     }
 
-    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT — honor real ARINC 429 SSM (NCD/FAIL/FT) per ARINC 709 & CMM 1.2.4 / 3.2.2 / 4.2.1
+    // 2. BNR DIST, MEM, B/F, DELTA, BCD/IDENT (numeric 0.00 when ECHO OK; NCD when ECHO NONE & SSM=NCD per CMM 1.2.4)
     const bnrSsm = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
     const bnrDist = !curRx202
       ? "--.--"
-      : (bnrSsm === "NCD" || bnrSsm === "FAIL" || bnrSsm === "FW")
-        ? (bnrSsm === "FW" ? "FAIL" : bnrSsm)
-        : (curRx202.eng_value != null
-          ? (bnrSsm === "FT" ? `${Number(curRx202.eng_value).toFixed(2)}T` : Number(curRx202.eng_value).toFixed(2))
-          : (bnrSsm === "FT" ? "FT" : "--.--"));
+      : (echoNow === "NONE" && bnrSsm === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8076,14 +8072,12 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && (bcdSsm === "NCD" || bcdSsm === "FAIL" || bcdSsm === "FW")) {
-        rightmostData = bcdSsm === "FW" ? "FAIL" : bcdSsm;
+      if (curRx201 && bcdSsm === "NCD" && (echoNow === "NONE" || !isDispOn)) {
+        rightmostData = "NCD";
       } else if (curRx201 && curRx201.eng_value != null && isDispOn) {
-        rightmostData = bcdSsm === "FT"
-          ? `${Number(curRx201.eng_value).toFixed(2)}T`
-          : Number(curRx201.eng_value).toFixed(2);
+        rightmostData = Number(curRx201.eng_value).toFixed(2);
       } else if (!isDispOn) {
-        rightmostData = "DISP OFF";
+        rightmostData = curRx201 && bcdSsm === "NCD" ? "NCD" : "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
@@ -8094,7 +8088,7 @@ async function ensureProfiles(force) {
     const bnrCell = document.getElementById("s-cell-bnr-dist");
     if (bnrCell) {
       bnrCell.textContent = displayedBnrDist;
-      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 ? "has-data" : ""}`;
+      bnrCell.className = `dme-cell-readonly dynapro-cell-readonly ${curRx202 && isDispOn ? "has-data" : ""}`;
     }
     const memCell = document.getElementById("s-cell-mem");
     if (memCell) {
@@ -8113,7 +8107,31 @@ async function ensureProfiles(force) {
     const rgtCell = document.getElementById("s-cell-rightmost");
     if (rgtCell) {
       rgtCell.textContent = rightmostData;
-      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? curRx201 : curRx246) ? "has-data" : ""}`;
+      rgtCell.className = `dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && isDispOn) : curRx246) ? "has-data" : ""}`;
+    }
+
+    const rxSdiSource = curRx202 || curRx201 || curRx035;
+    const rxSdiVal = rxSdiSource && rxSdiSource.sdi != null && rxSdiSource.sdi !== ""
+      ? String(rxSdiSource.sdi).padStart(2, "0")
+      : "--";
+    const bcdSsmRaw = curRx201 ? String(curRx201.ssm || "").toUpperCase() : "";
+    let rxSsmVal = "--";
+    if (bnrSsm && bcdSsmRaw && rxDispMode === "BCD") {
+      rxSsmVal = (bnrSsm === bcdSsmRaw) ? bnrSsm : `${bnrSsm}/${bcdSsmRaw}`;
+    } else if (bnrSsm) {
+      rxSsmVal = bnrSsm;
+    } else if (bcdSsmRaw) {
+      rxSsmVal = bcdSsmRaw;
+    }
+    const rxSdiCell = document.getElementById("s-cell-rx-sdi");
+    if (rxSdiCell) {
+      rxSdiCell.textContent = rxSdiVal;
+      rxSdiCell.className = `dme-cell-readonly dynapro-cell-readonly ${rxSdiVal !== "--" ? "has-data" : ""}`;
+    }
+    const rxSsmCell = document.getElementById("s-cell-rx-ssm");
+    if (rxSsmCell) {
+      rxSsmCell.textContent = rxSsmVal;
+      rxSsmCell.className = `dme-cell-readonly dynapro-cell-readonly ${rxSsmVal !== "--" ? "has-data" : ""}`;
     }
 
     // Synchronize Softkey 7 (BCD / IDENT)
@@ -8723,11 +8741,7 @@ async function ensureProfiles(force) {
     const bnrSsm0 = curRx202 ? String(curRx202.ssm || "NML").toUpperCase() : "";
     const bnrDist = !curRx202
       ? "--.--"
-      : (bnrSsm0 === "NCD" || bnrSsm0 === "FAIL" || bnrSsm0 === "FW")
-        ? (bnrSsm0 === "FW" ? "FAIL" : bnrSsm0)
-        : (curRx202.eng_value != null
-          ? (bnrSsm0 === "FT" ? `${Number(curRx202.eng_value).toFixed(2)}T` : Number(curRx202.eng_value).toFixed(2))
-          : (bnrSsm0 === "FT" ? "FT" : "--.--"));
+      : (echoVal === "NONE" && bnrSsm0 === "NCD" ? "NCD" : (curRx202.eng_value != null ? Number(curRx202.eng_value).toFixed(2) : "--.--"));
     let memVal = curRx202 && curRx202.mem ? curRx202.mem : "--";
     let bfVal = curRx202 && curRx202.bf ? curRx202.bf : "--";
     if (curRx202 && curRx202.raw && (memVal === "--" || bfVal === "--")) {
@@ -8744,19 +8758,31 @@ async function ensureProfiles(force) {
     let rightmostData = "----";
     if (rxDispMode === "BCD") {
       const bcdSsm0 = curRx201 ? String(curRx201.ssm || "NML").toUpperCase() : "";
-      if (curRx201 && (bcdSsm0 === "NCD" || bcdSsm0 === "FAIL" || bcdSsm0 === "FW")) {
-        rightmostData = bcdSsm0 === "FW" ? "FAIL" : bcdSsm0;
+      if (curRx201 && bcdSsm0 === "NCD" && (echoVal === "NONE" || dispVal === "OFF")) {
+        rightmostData = "NCD";
       } else if (curRx201 && curRx201.eng_value != null && dispVal !== "OFF") {
-        rightmostData = bcdSsm0 === "FT"
-          ? `${Number(curRx201.eng_value).toFixed(2)}T`
-          : Number(curRx201.eng_value).toFixed(2);
+        rightmostData = Number(curRx201.eng_value).toFixed(2);
       } else if (dispVal === "OFF") {
-        rightmostData = "DISP OFF";
+        rightmostData = curRx201 && bcdSsm0 === "NCD" ? "NCD" : "DISP OFF";
       } else {
         rightmostData = "No BCD";
       }
     } else {
       rightmostData = curRx246 ? (curRx246.data_text || "----") : "----";
+    }
+
+    const rxSdiSource0 = curRx202 || curRx201 || curRx035;
+    const rxSdiVal0 = rxSdiSource0 && rxSdiSource0.sdi != null && rxSdiSource0.sdi !== ""
+      ? String(rxSdiSource0.sdi).padStart(2, "0")
+      : "--";
+    const bcdSsmRaw0 = curRx201 ? String(curRx201.ssm || "").toUpperCase() : "";
+    let rxSsmVal0 = "--";
+    if (bnrSsm0 && bcdSsmRaw0 && rxDispMode === "BCD") {
+      rxSsmVal0 = (bnrSsm0 === bcdSsmRaw0) ? bnrSsm0 : `${bnrSsm0}/${bcdSsmRaw0}`;
+    } else if (bnrSsm0) {
+      rxSsmVal0 = bnrSsm0;
+    } else if (bcdSsmRaw0) {
+      rxSsmVal0 = bcdSsmRaw0;
     }
 
     const p = el("div", "panel");
@@ -8790,20 +8816,23 @@ async function ensureProfiles(force) {
                 <th style="padding-bottom:0;">BNR</th>
                 <th colspan="3" style="padding-bottom:0;"></th>
                 <th style="padding-bottom:0;" id="s-hdr-rightmost">${rightmostHeader}</th>
+                <th colspan="2" style="padding-bottom:0;">RX</th>
               </tr>
               <tr>
-                <th style="width:10%;">ECHO</th>
-                <th style="width:10%;">SSM</th>
-                <th style="width:10%;">CHAN</th>
-                <th style="width:8%;">SDI</th>
-                <th style="width:8%;">DISP</th>
-                <th style="width:8%;">IDENT</th>
-                <th style="width:8%;">NAV</th>
-                <th style="width:10%;">DIST</th>
-                <th style="width:7%;">MEM</th>
-                <th style="width:7%;">B/F</th>
-                <th style="width:7%;">DELTA</th>
+                <th style="width:8%;">ECHO</th>
+                <th style="width:8%;">SSM</th>
+                <th style="width:9%;">CHAN</th>
+                <th style="width:7%;">SDI</th>
+                <th style="width:7%;">DISP</th>
+                <th style="width:7%;">IDENT</th>
+                <th style="width:7%;">NAV</th>
+                <th style="width:9%;">DIST</th>
+                <th style="width:6%;">MEM</th>
+                <th style="width:5%;">B/F</th>
+                <th style="width:6%;">DELTA</th>
                 <th style="width:9%;" id="s-subhdr-rightmost">${rightmostHeader}</th>
+                <th style="width:5%;">SDI</th>
+                <th style="width:7%;">SSM</th>
               </tr>
             </thead>
             <tbody>
@@ -8820,6 +8849,8 @@ async function ensureProfiles(force) {
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${curRx202 && bfVal !== "--" ? "has-data" : ""}" id="s-cell-bf">${bfVal}</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly" id="s-cell-delta">--</span></td>
                 <td><span class="dme-cell-readonly dynapro-cell-readonly ${(rxDispMode === "BCD" ? (curRx201 && dispVal === "ON") : curRx246) ? "has-data" : ""}" id="s-cell-rightmost">${rightmostData}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${rxSdiVal0 !== "--" ? "has-data" : ""}" id="s-cell-rx-sdi">${rxSdiVal0}</span></td>
+                <td><span class="dme-cell-readonly dynapro-cell-readonly ${rxSsmVal0 !== "--" ? "has-data" : ""}" id="s-cell-rx-ssm">${rxSsmVal0}</span></td>
               </tr>
             </tbody>
           </table>
