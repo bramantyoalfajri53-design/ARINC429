@@ -1337,7 +1337,7 @@ class CfdsProtocolManager:
                 equipment_code=eq,
                 command_code=wire_cmd,
                 sdi=0,
-                ready=True,
+                ready=False,
                 bit12=False,
             )
 
@@ -1475,8 +1475,8 @@ class CfdsProtocolManager:
                         title = next((ln.strip() for ln in self.mcdu_lines if ln.strip()), "MENU")
                         self.mcdu_status = f"LIVE MENU RX: {title[:28]} (LABEL 356)"
                         if in_hw_menu:
-                            # Stop repeating CTS (0x13 rdy=1) so LRU doesn't loop forever; send CTS busy / idle
-                            self._pending_tx_cmd = (0x13, False)
+                            # Per live JcAIR T1200 capture: send ABD0018 ACK (0x06, rdy=0 -> 0x06009097) after EOT, then return to IDLE (0x00009097)
+                            self._pending_tx_cmd = (0x06, False)
                     elif self._rx_frame_buf:
                         block_text = "".join(self._rx_frame_buf).strip()
                         if block_text:

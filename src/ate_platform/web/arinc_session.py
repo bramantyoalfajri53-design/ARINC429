@@ -1063,12 +1063,22 @@ class ArincSession:
                 }
         if hasattr(self, "cfds") and (self.cfds.active or self.app_mode == "cfds"):
             try:
-                self.cfds.ingest_rx_word(hit.raw, hit.label_octal)
-                pending = getattr(self.cfds, "_pending_tx_cmd", None)
-                if pending is not None:
-                    self.cfds._pending_tx_cmd = None
-                    p_cmd, p_ready = pending
-                    self._update_cfds_label227_inplace_locked(int(p_cmd), bool(p_ready))
+                eq_cfds = str(self.cfds.selected_lru.get("code") or "009")
+                cfds_rx_bus = "C" if eq_cfds == "050" else str(
+                    self.cfds.channel_config.get("rcvr_select") or self.rx_ch or "A"
+                ).upper()
+                if bus == cfds_rx_bus:
+                    self.cfds.ingest_rx_word(hit.raw, hit.label_octal)
+                    pending = getattr(self.cfds, "_pending_tx_cmd", None)
+                    if pending is not None:
+                        self.cfds._pending_tx_cmd = None
+                        p_cmd, p_ready = pending
+                        self._update_cfds_label227_inplace_locked(int(p_cmd), bool(p_ready))
+                        if int(p_cmd) == 0x06 and not p_ready:
+                            # Hold ACK (0x06009097) for ~250ms (2-3 cycles), then return to IDLE (0x00009097) per JcAIR T1200
+                            self._cfds_idle_at = time.time() + 0.25
+                        else:
+                            self._cfds_idle_at = None
             except Exception:
                 pass
         if hasattr(self, "cmc"):
@@ -2721,6 +2731,7 @@ class ArincSession:
             res = self.cfds.send_key_command(key, lru_code)
             last = self.cfds.last_tx_command or {}
             wire_cmd = int(last.get("wire_command_code", last.get("command_code", 0x05)))
+            self._cfds_idle_at = None
             self._update_cfds_label227_inplace_locked(wire_cmd, False)
             return res
 
@@ -3424,6 +3435,13 @@ class ArincSession:
                                 continue
 
             while not self._stop.is_set():
+                idle_at = getattr(self, "_cfds_idle_at", None)
+                if idle_at is not None and time.time() >= idle_at:
+                    with self._lock:
+                        if getattr(self, "_cfds_idle_at", None) == idle_at:
+                            self._cfds_idle_at = None
+                            if self.cfds.active or self.app_mode == "cfds":
+                                self._update_cfds_label227_inplace_locked(0x00, False)
                 struct_fp, raw_fp = self._config_fingerprint()
                 force = getattr(self, "_force_reconfig", False)
                 if struct_fp != last_struct_cfg or force:

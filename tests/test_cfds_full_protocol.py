@@ -657,8 +657,18 @@ def test_cfds_real_collins_dme900_abd0018_rts_cts_menu_page():
     assert st["lines"][2] == "<REPORT          FAULTS>"
     assert st["lines"][6] == "<LRU IDENT         SHOP>"
     assert st["lines"][12].strip() == "<RETURN"
-    # After EOT, TX-A[0] drops CTS ready bit so LRU stops repeating the burst
-    assert sess.tx["A"][0].raw == 0x93009097
+    # After EOT, TX-A[0] sends ABD0018 ACK (0x06, rdy=0 -> 0x06009097) matching real JcAIR T1200 capture
+    assert sess.tx["A"][0].raw == 0x06009097
+
+    # Duplicate RX-B words must not double-ingest when active CFDS RX bus is A
+    sess.ingest_rx_word("B", 0xC5523CEE)
+    assert sess.get_cfds_state()["lines"][12].strip() == "<RETURN"
+
+    # Real JcAIR LSK key press encoding (1L -> 0xF0009097, 6L RETURN -> 0xF5009097)
+    sess.send_cfds_key("1L")
+    assert sess.tx["A"][0].raw == 0xF0009097
+    sess.send_cfds_key("6L")
+    assert sess.tx["A"][0].raw == 0xF5009097
 
     # 3. When D6 MAINTENANCE MODE jumper is unplugged, DME-900 sends Normal Nav (035) & Normal Fault (0x026C8BEE):
     # Menu Mode must immediately clear & re-arm ENQ (0x05009097) instead of keeping stale menu or showing fault text.
