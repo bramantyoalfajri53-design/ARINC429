@@ -1075,10 +1075,11 @@ class ArincSession:
                         p_cmd, p_ready = pending
                         self._update_cfds_label227_inplace_locked(int(p_cmd), bool(p_ready))
                         if int(p_cmd) == 0x06 and not p_ready:
-                            # Hold ACK (0x06009097) for ~180ms (~2 cycles), then return to IDLE (0x00009097) per JcAIR T1200
-                            self._cfds_next_cmd = (time.time() + 0.18, 0x00, False)
+                            # Hold ACK (0x06009097) for ~200ms (~2 cycles), then return to IDLE (0x00009097) per JcAIR T1200
+                            self._cfds_cmd_queue = [(time.time() + 0.20, 0x00, False)]
                         else:
-                            self._cfds_next_cmd = None
+                            # RTS -> CTS: cancel any pending fallback/login steps immediately
+                            self._cfds_cmd_queue = []
             except Exception:
                 pass
         if hasattr(self, "cmc"):
@@ -2700,12 +2701,31 @@ class ArincSession:
             res = self.cfds.set_slide(slide)
             s = str(slide or "").strip().lower()
             if s in ("menu_0018", "interactive_0048"):
-                # Send ABD0018 ENQ (0x05) to initiate LRU menu RTS->CTS->Menu handshake
-                self._sync_cfds_bus_locked(command_code=0x05, ready=False)
+                # Cleanly abort any stale DME session with CAN (0x18) -> IDLE (0x00) -> ENQ (0x05)
+                # so Menu Mode always connects whether the LRU was logged out or already logged in.
+                now = time.time()
+                eq = str(self.cfds.selected_lru.get("code") or "009")
+                tx_bus = "C" if eq == "050" else str(self.cfds.channel_config.get("xmtr_select") or "A").upper()
+                if tx_bus not in BUSES:
+                    tx_bus = "A"
+                sl0 = self.tx[tx_bus][0]
+                if sl0 and sl0.enabled and sl0.label_octal == "227":
+                    self._update_cfds_label227_inplace_locked(0x18, False)
+                    t_can, t_idle, t_enq = now + 0.30, now + 0.45, now + 2.00
+                else:
+                    self._sync_cfds_bus_locked(command_code=0x18, ready=False)
+                    t_can, t_idle, t_enq = now + 0.35, now + 0.50, now + 2.10
+                self._cfds_cmd_queue = [
+                    (t_can, 0x00, False),
+                    (t_idle, 0x05, False),
+                    (t_enq, 0x00, False),
+                ]
             elif s in ("normal_0018", "normal_0048"):
                 cmd = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
+                self._cfds_cmd_queue = []
                 self._sync_cfds_bus_locked(command_code=cmd, ready=False)
             else:
+                self._cfds_cmd_queue = []
                 self._sync_cfds_bus_locked()
             return res
 
@@ -2732,9 +2752,15 @@ class ArincSession:
             last = self.cfds.last_tx_command or {}
             wire_cmd = int(last.get("wire_command_code", last.get("command_code", 0x05)))
             self._update_cfds_label227_inplace_locked(wire_cmd, False)
-            # Match real JcAIR T1200 pulse behavior: transmit LSK/RESET command for ~220ms then return to IDLE (0x00009097)
-            # so repeated keys (especially < 6 RETURN) always produce a clean IDLE -> LSK transition.
-            self._cfds_next_cmd = (time.time() + 0.22, 0x00, False)
+            now = time.time()
+            if wire_cmd in (0x18, 0x04):
+                # RESET / LOGOFF (CAN 0x18): hold 300ms then return cleanly to IDLE (0x00009097)
+                self._cfds_cmd_queue = [(now + 0.30, 0x00, False)]
+            else:
+                # Hold LSK command until LRU replies RTS (which cancels this fallback and sends CTS).
+                # Live Collins DME-900 takes ~234ms on < 6 RETURN, so 1.2s fallback never cuts off LSKs
+                # while still returning to IDLE cleanly if an empty/inactive LSK is pressed.
+                self._cfds_cmd_queue = [(now + 1.20, 0x00, False)]
             return res
 
     def set_cfds_channels(self, **kwargs: Any) -> dict[str, Any]:
@@ -2758,22 +2784,29 @@ class ArincSession:
             res = self.cfds.refresh_screen(self.is_cfds_simulation_active())
             slide = str(self.cfds.current_slide or "").lower()
             if slide in ("menu_0018", "interactive_0048"):
-                # Send clean ABD0018 LOGOFF (EOT 0x04009097) first, then ENQ (0x05009097) after 250ms
-                # so an already-logged-in Collins DME-900 always cleanly re-sends its RTS -> DME 0 menu.
+                # Proven on real Collins DME-900: ABD0018 CAN (0x18) cleanly logs off an active CFDS
+                # session (whether on Root or any Submenu), then IDLE (0x00) -> ENQ (0x05) always
+                # triggers a fresh RTS -> DME 0 menu response.
+                now = time.time()
                 eq = str(self.cfds.selected_lru.get("code") or "009")
                 tx_bus = "C" if eq == "050" else str(self.cfds.channel_config.get("xmtr_select") or "A").upper()
                 if tx_bus not in BUSES:
                     tx_bus = "A"
                 sl0 = self.tx[tx_bus][0]
                 if sl0 and sl0.enabled and sl0.label_octal == "227":
-                    self._update_cfds_label227_inplace_locked(0x04, False)
-                    self._cfds_next_cmd = (time.time() + 0.25, 0x05, False)
+                    self._update_cfds_label227_inplace_locked(0x18, False)
+                    t_can, t_idle, t_enq = now + 0.30, now + 0.45, now + 2.00
                 else:
-                    self._sync_cfds_bus_locked(command_code=0x04, ready=False)
-                    self._cfds_next_cmd = (time.time() + 0.30, 0x05, False)
+                    self._sync_cfds_bus_locked(command_code=0x18, ready=False)
+                    t_can, t_idle, t_enq = now + 0.35, now + 0.50, now + 2.10
+                self._cfds_cmd_queue = [
+                    (t_can, 0x00, False),
+                    (t_idle, 0x05, False),
+                    (t_enq, 0x00, False),
+                ]
             else:
                 cmd = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
-                self._cfds_next_cmd = None
+                self._cfds_cmd_queue = []
                 self._sync_cfds_bus_locked(command_code=cmd, ready=False)
             need_start = not self._running
         if need_start:
@@ -3455,14 +3488,15 @@ class ArincSession:
                                 continue
 
             while not self._stop.is_set():
-                next_cmd = getattr(self, "_cfds_next_cmd", None)
-                if next_cmd is not None and time.time() >= next_cmd[0]:
+                queue = getattr(self, "_cfds_cmd_queue", None)
+                if queue and time.time() >= queue[0][0]:
                     with self._lock:
-                        cur_next = getattr(self, "_cfds_next_cmd", None)
-                        if cur_next == next_cmd:
-                            self._cfds_next_cmd = None
+                        cur_q = getattr(self, "_cfds_cmd_queue", None)
+                        now_ts = time.time()
+                        while cur_q and now_ts >= cur_q[0][0]:
+                            _, step_cmd, step_rdy = cur_q.pop(0)
                             if self.cfds.active or self.app_mode == "cfds":
-                                self._update_cfds_label227_inplace_locked(int(next_cmd[1]), bool(next_cmd[2]))
+                                self._update_cfds_label227_inplace_locked(int(step_cmd), bool(step_rdy))
                 struct_fp, raw_fp = self._config_fingerprint()
                 force = getattr(self, "_force_reconfig", False)
                 if struct_fp != last_struct_cfg or force:

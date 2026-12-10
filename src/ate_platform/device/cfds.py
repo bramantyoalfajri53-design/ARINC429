@@ -1332,7 +1332,10 @@ class CfdsProtocolManager:
                 cmd_code, wire_cmd = 0x20, 0x20
             elif k in ("ENTER", "ENT", "CR"):
                 cmd_code, wire_cmd = 0x0D, 0x0D
-            elif k in ("RESET", "LOGOFF", "EOT"):
+            elif k in ("RESET", "LOGOFF", "CAN"):
+                # Proven on real Collins DME-900: ABD0018 CAN (0x18) cleanly aborts/logs off CFDS menu session
+                cmd_code, wire_cmd = 0x18, 0x18
+            elif k == "EOT":
                 cmd_code, wire_cmd = 0x04, 0x04
             elif len(k) == 1:
                 cmd_code = wire_cmd = ord(k) & 0x7F

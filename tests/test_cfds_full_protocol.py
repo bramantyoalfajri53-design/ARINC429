@@ -627,8 +627,10 @@ def test_cfds_real_collins_dme900_abd0018_rts_cts_menu_page():
     sess.select_cfds_lru("009")
     sess.set_cfds_slide("menu_0018")
 
-    # Entering Menu Mode transmits ABD0018 ENQ (0x05, ready=False) on TX-A[0]
-    assert sess.tx["A"][0].raw == 0x05009097
+    # Entering Menu Mode sends ABD0018 CAN (0x18, ready=False -> 0x18009097) first to cleanly abort any stale session,
+    # and queues IDLE (0x00) -> ENQ (0x05) -> fallback IDLE (0x00) on TX-A[0]
+    assert sess.tx["A"][0].raw == 0x18009097
+    assert [step[1] for step in sess._cfds_cmd_queue] == [0x00, 0x05, 0x00]
 
     # 1. Real Collins DME-900 responds with DC2 RTS (0x920063EE -> 99 words)
     sess.ingest_rx_word("A", 0x920063EE)

@@ -2340,7 +2340,7 @@ function scheduleCfdsQuickPolls() {
   if (window._cfdsQuickPollTimers) {
     window._cfdsQuickPollTimers.forEach((tid) => clearTimeout(tid));
   }
-  window._cfdsQuickPollTimers = [220, 520, 950, 1500].map((delayMs) =>
+  window._cfdsQuickPollTimers = [250, 550, 900, 1300, 1800].map((delayMs) =>
     setTimeout(async () => {
       try {
         const st = await api("/api/arinc/status");
