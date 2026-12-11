@@ -4866,6 +4866,11 @@ function formatLruDataAndUnit(id, dataVal, curSlotIdx) {
   return { formatted, unit };
 }
 
+function filterFreshRxLabels(labels, maxMs = 2000) {
+  if (!Array.isArray(labels)) return [];
+  return labels.filter((l) => l && !l.stale && (l.age_ms == null || l.age_ms <= maxMs));
+}
+
 function renderStandardLru(r, s) {
   r.innerHTML = "";
   standardLruState.lastSnap = s;
@@ -4947,7 +4952,7 @@ function renderStandardLru(r, s) {
   p.appendChild(container);
 
   const wordsList = LRU_TX_WORDS_MAP[pid] || [{ slot: 0, name: (curSlot.funct || "NAV").replace(/_/g, " ") }];
-  const rxLabs = (s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+  const rxLabs = filterFreshRxLabels((s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || []);
   const rxWordsStr = rxLabs.length > 0
     ? rxLabs.map(l => (l.funct || l.label || l.label_octal || "").replace(/_/g, " ")).filter(Boolean).slice(0, 4).join(" / ")
     : "---";
@@ -5797,7 +5802,7 @@ function patchStandardLruRx(s) {
   if (!s) return;
   standardLruState.lastSnap = s;
   const rxCh = standardLruState.rxBus || "A";
-  const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+  const rxLabs = filterFreshRxLabels((s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || []);
   const totalRx = rxLabs.length;
   let rxIdx = standardLruState.rxWordIndex || 0;
   if (rxIdx >= totalRx) {
@@ -5892,7 +5897,7 @@ function renderHfScreen(r, s) {
   container.style.width = "100%";
   p.appendChild(container);
 
-  const rxLabs = (s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+  const rxLabs = filterFreshRxLabels((s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || []);
   const rxWordsStr = rxLabs.length > 0
     ? rxLabs.map(l => l.funct || l.label || l.label_octal).filter(Boolean).slice(0, 4).join(" / ")
     : "---";
@@ -6415,7 +6420,7 @@ function renderHfScreen(r, s) {
 function patchHfRx(s) {
   if (!s) return;
   const rxCh = hfScreenState.rxBus || "B";
-  const rxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+  const rxLabs = filterFreshRxLabels((s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || []);
   const curRx = rxLabs.length > 0 ? rxLabs[Math.min(hfScreenState.rxWordIndex || 0, rxLabs.length - 1)] : null;
 
   const rxCell = document.getElementById("hf-rx-data-cell");
@@ -8919,7 +8924,7 @@ async function ensureProfiles(force) {
     if (slotBox) slotBox.textContent = String(curSlotIdx);
 
     // 3. Sorted Received Words (matching JcAIR Photo 2 & CMM 1.1.3)
-    const rawRxLabs = (s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+    const rawRxLabs = filterFreshRxLabels((s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || []);
     const rxLabs = sortDmeStdRxWords(rawRxLabs);
     const totalRx = rxLabs.length;
     let rxIdx = dmeStandardState.rxWordIndex || 0;
@@ -10522,7 +10527,7 @@ async function ensureProfiles(force) {
       return `<span class="dme-cursor-bit ${isAct ? "cursor-active-bit" : ""}" data-field="SSM" data-pos="0">${ssmStr}</span>`;
     };
 
-    const rawRxLabs = (s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || [];
+    const rawRxLabs = filterFreshRxLabels((s && s.rx && s.rx[rxCh] && s.rx[rxCh].labels) || []);
     const rxLabs = sortDmeStdRxWords(rawRxLabs);
     const totalRx = rxLabs.length;
     let rxIdx = dmeStandardState.rxWordIndex || 0;
