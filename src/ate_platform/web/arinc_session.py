@@ -2720,10 +2720,22 @@ class ArincSession:
                     (t_idle, 0x05, False),
                     (t_enq, 0x00, False),
                 ]
-            elif s in ("normal_0018", "normal_0048"):
+            elif s in ("normal_0018", "normal_0048", "discrete_0048"):
+                # Send CAN (0x18) for 250ms first to cleanly exit any active Menu Mode session,
+                # then settle to GROUND (0x00) or AIR (0x11) for Normal / Discrete Mode listening.
                 cmd = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
-                self._cfds_cmd_queue = []
-                self._sync_cfds_bus_locked(command_code=cmd, ready=False)
+                now = time.time()
+                eq = str(self.cfds.selected_lru.get("code") or "009")
+                tx_bus = "C" if eq == "050" else str(self.cfds.channel_config.get("xmtr_select") or "A").upper()
+                if tx_bus not in BUSES:
+                    tx_bus = "A"
+                sl0 = self.tx[tx_bus][0]
+                if sl0 and sl0.enabled and sl0.label_octal == "227":
+                    self._update_cfds_label227_inplace_locked(0x18, False)
+                    self._cfds_cmd_queue = [(now + 0.25, cmd, False)]
+                else:
+                    self._sync_cfds_bus_locked(command_code=0x18, ready=False)
+                    self._cfds_cmd_queue = [(now + 0.30, cmd, False)]
             else:
                 self._cfds_cmd_queue = []
                 self._sync_cfds_bus_locked()
@@ -2806,8 +2818,18 @@ class ArincSession:
                 ]
             else:
                 cmd = 0x11 if self.cfds.flight_phase_mode == "AIR" else 0x00
-                self._cfds_cmd_queue = []
-                self._sync_cfds_bus_locked(command_code=cmd, ready=False)
+                now = time.time()
+                eq = str(self.cfds.selected_lru.get("code") or "009")
+                tx_bus = "C" if eq == "050" else str(self.cfds.channel_config.get("xmtr_select") or "A").upper()
+                if tx_bus not in BUSES:
+                    tx_bus = "A"
+                sl0 = self.tx[tx_bus][0]
+                if sl0 and sl0.enabled and sl0.label_octal == "227":
+                    self._update_cfds_label227_inplace_locked(0x18, False)
+                    self._cfds_cmd_queue = [(now + 0.25, cmd, False)]
+                else:
+                    self._sync_cfds_bus_locked(command_code=0x18, ready=False)
+                    self._cfds_cmd_queue = [(now + 0.30, cmd, False)]
             need_start = not self._running
         if need_start:
             self.start()

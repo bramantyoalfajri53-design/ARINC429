@@ -950,6 +950,18 @@ class CfdsProtocolManager:
                     self._rx_page_lines = ["" for _ in range(14)]
                     self._rx_page_dirty = False
                     self._rx_line_mode = False
+            elif s in ("normal_0018", "normal_0048", "discrete_0048"):
+                # Reset any leftover Menu Mode Label 356 framing state before listening in Normal/Discrete Mode
+                self._rx_frame_active = False
+                self._rx_expect_line_hdr = False
+                self._rx_line_mode = False
+                self._rx_frame_buf = []
+                if self.simulation_mode:
+                    eq = self.selected_lru.get("code", "009")
+                    if s in ("normal_0018", "normal_0048") and not self.normal_messages:
+                        self.simulate_test_scenario("NORMAL", eq)
+                    elif s == "discrete_0048" and not self.discrete_has_data:
+                        self.simulate_test_scenario("DISCRETE", eq)
             return self.get_state()
 
     def apply_sim_mode(self, enabled: bool) -> dict[str, Any]:
@@ -1451,9 +1463,40 @@ class CfdsProtocolManager:
                     return True
 
                 if kind == "stx":
+                    pkt_type = int(pkt.get("packet_type", 0))
+                    word_cnt = int(pkt.get("word_count", 0))
+                    # CMM 822-0329 Step 13.2.3: Collins DME-900 Normal Mode no-fault heartbeat is a single
+                    # Label 356 word (0x820001EE for -001, 0x020801EE for -X20: b3=0x02, b1=0x01, no EOT).
+                    if (not in_hw_menu) and word_cnt == 1 and pkt_type in (0x00, 0x08):
+                        self._rx_frame_active = False
+                        self._rx_expect_line_hdr = False
+                        self._rx_frame_buf = []
+                        b24 = f"{(w >> 8) & 0xFFFFFF:024b}"
+                        bits_32_9 = " ".join(b24[i : i + 4] for i in range(0, 24, 4))
+                        prev = next((m for m in self.normal_messages if m.get("kind") == "heartbeat_356"), None)
+                        cnt = int(prev.get("count", 0)) + 1 if prev else 1
+                        msg = (
+                            f"[{ts}] {self.selected_lru['short']} {self.flight_phase_mode} "
+                            f"(LBL 356): NO ACTIVE FAULT · 0x{w:08X} · BITS 32-9: {bits_32_9} (RX #{cnt})"
+                        )
+                        entry = {
+                            "kind": "heartbeat_356",
+                            "text": msg,
+                            "chars": f"0x{w:08X}",
+                            "ts": ts,
+                            "count": cnt,
+                        }
+                        if prev is not None:
+                            prev.update(entry)
+                        else:
+                            self.normal_messages.append(entry)
+                            if len(self.normal_messages) > 100:
+                                self.normal_messages = self.normal_messages[-100:]
+                        return True
+
                     self._rx_frame_active = True
                     self._rx_frame_buf = []
-                    self._rx_frame_pkt_type = int(pkt.get("packet_type", 0))
+                    self._rx_frame_pkt_type = pkt_type
                     self._rx_expect_line_hdr = True
                     # Packet type 0x6C ('l') is an ABD0018 Normal Mode fault message, NOT a Menu page
                     if in_hw_menu and self._rx_frame_pkt_type == 0x6C:
@@ -1545,14 +1588,32 @@ class CfdsProtocolManager:
                     self.mcdu_status = f"LIVE DATA: {chars}"
                     return True
 
-            # 2. Discrete Fault Word (Label 350 / 355)
+            # 2. Discrete / Maintenance Fault Word (Label 350 / 355 — CMM 13.2.4 & 13.2.6)
             elif lbl in ("350", "355"):
                 self.discrete_has_data = True
+                sdi_val = (w >> 8) & 0x3
+                ssm_bits = (w >> 29) & 0x3
+                ssm_map = {0: "FW", 1: "NCD", 2: "FT", 3: "NML"}
+                ssm_str = ssm_map.get(ssm_bits, "NML")
+                b11 = (w >> 10) & 1
+                b12 = (w >> 11) & 1
+                b13 = (w >> 12) & 1
+                b14 = (w >> 13) & 1
+                b15 = (w >> 14) & 1
+                b16 = (w >> 15) & 1
+                active_bits = [bit for bit in range(11, 30) if (w >> (bit - 1)) & 1]
+                b24 = f"{(w >> 8) & 0xFFFFFF:024b}"
+                bits_32_9 = " ".join(b24[i : i + 4] for i in range(0, 24, 4))
+                bits_11_16 = f"B11={b11} B12={b12} B13={b13} B14={b14} B15={b15} B16={b16}"
+                prev_cnt = int(self.discrete_fields.get("count") or 0)
+
                 fn = str((w >> 8) & 0x0F or 1)
                 ft_code = f"{(w >> 12) & 0x3F:02X}"
                 self.discrete_fields["failure_number"] = fn
                 self.discrete_fields["failure_type_code"] = ft_code
-                self.discrete_fields["failure_type_string"] = f"{self.selected_lru['short']} FAULT TYPE {ft_code}"
+                self.discrete_fields["failure_type_string"] = (
+                    f"{self.selected_lru['short']} LBL {lbl} · 0x{w:08X} · {bits_11_16}"
+                )
                 self.discrete_fields["witness_position"] = "CAPT"
                 self.discrete_fields["witness_side"] = "LEFT"
                 self.discrete_fields["suspect1_position"] = "MAIN RACK"
@@ -1561,6 +1622,37 @@ class CfdsProtocolManager:
                 self.discrete_fields["suspect2_side"] = "RIGHT"
                 self.discrete_fields["suspect3_position"] = "AFT"
                 self.discrete_fields["suspect3_side"] = "CENTER"
+                self.discrete_fields["label"] = lbl
+                self.discrete_fields["raw_hex"] = f"0x{w:08X}"
+                self.discrete_fields["ssm"] = ssm_str
+                self.discrete_fields["sdi"] = f"{sdi_val:02b}"
+                self.discrete_fields["bits_32_9"] = bits_32_9
+                self.discrete_fields["bits_11_16"] = bits_11_16
+                self.discrete_fields["active_bits"] = ",".join(str(b) for b in active_bits) if active_bits else "NONE"
+                self.discrete_fields["count"] = prev_cnt + 1
+                self.discrete_fields["ts"] = ts
+
+                # Also mirror live Label 350 maintenance word in Normal Mode log (for CMM 13.2.4 / 13.2.6)
+                if not in_hw_menu and slide_now in ("normal_0018", "normal_0048"):
+                    prev_m = next((m for m in self.normal_messages if m.get("kind") == "maint_350"), None)
+                    m_cnt = int(prev_m.get("count", 0)) + 1 if prev_m else 1
+                    m_text = (
+                        f"[{ts}] {self.selected_lru['short']} {self.flight_phase_mode} "
+                        f"(LBL {lbl}): 0x{w:08X} · SSM={ssm_str} · {bits_11_16} (RX #{m_cnt})"
+                    )
+                    m_entry = {
+                        "kind": "maint_350",
+                        "text": m_text,
+                        "chars": f"0x{w:08X}",
+                        "ts": ts,
+                        "count": m_cnt,
+                    }
+                    if prev_m is not None:
+                        prev_m.update(m_entry)
+                    else:
+                        self.normal_messages.append(m_entry)
+                        if len(self.normal_messages) > 100:
+                            self.normal_messages = self.normal_messages[-100:]
                 return True
 
             # 3. Incoming Label 227 from peer CFDIU / JcAIR tester (cross-connected bench verification)

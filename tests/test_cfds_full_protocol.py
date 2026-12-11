@@ -689,4 +689,38 @@ def test_cfds_real_collins_dme900_abd0018_rts_cts_menu_page():
     assert any("123" in m["text"] for m in st_fault["normal_messages"])
 
 
+def test_cfds_normal_mode_heartbeat_356_and_discrete_350():
+    """Verify CMM 13.2.3 single-word Label 356 heartbeat (0x820001EE) and CMM 13.2.4 Label 350 bits 11..16 decoding."""
+    from ate_platform.web.arinc_session import ArincSession
+
+    sess = ArincSession(simulation=True)
+    sess.set_mode("cfds")
+    sess.set_cfds_sim_mode(False)
+    sess.select_cfds_lru("009")
+    sess.set_cfds_slide("normal_0018")
+
+    # Entering Normal Mode sends CAN (0x18) first to log off any active Menu Mode, then queues GROUND (0x00)
+    assert sess.tx["A"][0].raw == 0x18009097
+    assert [step[1] for step in sess._cfds_cmd_queue] == [0x00]
+
+    # CMM 13.2.3: single Label 356 word (0x820001EE) -> NO ACTIVE FAULT heartbeat in normal_messages
+    sess.ingest_rx_word("A", 0x820001EE)
+    sess.ingest_rx_word("A", 0x820001EE)
+    st = sess.get_cfds_state()
+    hb = [m for m in st["normal_messages"] if m.get("kind") == "heartbeat_356"]
+    assert len(hb) == 1  # deduplicated in-place
+    assert "0x820001EE" in hb[0]["text"]
+    assert "1000 0010 0000 0000 0000 0001" in hb[0]["text"]
+    assert hb[0]["count"] == 2
+
+    # CMM 13.2.4: Label 350 with bits 14 & 16 set (1<<13 | 1<<15 = 0xA000) -> visible in Normal & Discrete modes
+    w350 = (3 << 29) | (1 << 13) | (1 << 15) | 0xE8  # Label 350 octal = 0xE8 reversed
+    sess.ingest_rx_word("A", w350)
+    st2 = sess.get_cfds_state()
+    assert st2["discrete_has_data"] is True
+    assert st2["discrete_fields"]["bits_11_16"] == "B11=0 B12=0 B13=0 B14=1 B15=0 B16=1"
+    assert any(m.get("kind") == "maint_350" and "B14=1 B15=0 B16=1" in m["text"] for m in st2["normal_messages"])
+
+
+
 

@@ -2309,7 +2309,10 @@ function renderCfdsSlide6_8Normal(c, r, s, is48) {
           `).join("")}
         </div>
       ` : `
-        <div class="cfds-empty-msg">NO MAINTENANCE DATA RECEIVED</div>
+        <div class="cfds-empty-msg">
+          <div>NO MAINTENANCE DATA RECEIVED</div>
+          ${!cfdsState.isSimulation && lru.code === "009" ? '<div class="muted" style="font-size:12px;margin-top:8px;font-weight:400">CMM 13.2.1: Lepas jumper MAINT MODE ↔ GND pada T1203 agar DME-900 mengirim Label 356 &amp; Label 350 Normal Mode.</div>' : ''}
+        </div>
       `}
     </div>
 
@@ -2715,6 +2718,11 @@ function renderCfdsSlide10Discrete0048(c, r, s) {
     <!-- 11 Failure Fields Box -->
     <div class="cfds-discrete-card" id="cfds-discrete-container">
       ${cfdsState.discreteHasData ? `
+        ${df.raw_hex ? `
+          <div class="cfds-log-line mono" style="margin-bottom:10px;padding:8px 12px;border-radius:6px;background:rgba(13,148,136,0.08);border:1px solid rgba(13,148,136,0.25);font-size:12px">
+            LIVE LBL ${escAttr(df.label || '350')}: <strong>${escAttr(df.raw_hex)}</strong> &nbsp;|&nbsp; SSM: <strong>${escAttr(df.ssm || 'NML')}</strong> &nbsp;|&nbsp; SDI: <strong>${escAttr(df.sdi || '00')}</strong> &nbsp;|&nbsp; <strong>${escAttr(df.bits_11_16 || '')}</strong> &nbsp;|&nbsp; ACTIVE BITS: <strong>${escAttr(df.active_bits || 'NONE')}</strong>
+          </div>
+        ` : ''}
         <div class="cfds-discrete-grid">
           <div class="disc-field">
             <span class="disc-label">FAILURE NUMBER:</span>
@@ -2762,7 +2770,10 @@ function renderCfdsSlide10Discrete0048(c, r, s) {
           </div>
         </div>
       ` : `
-        <div class="cfds-empty-msg">NO MAINTENANCE DATA RECEIVED</div>
+        <div class="cfds-empty-msg">
+          <div>NO MAINTENANCE DATA RECEIVED</div>
+          ${!cfdsState.isSimulation && lru.code === "009" ? '<div class="muted" style="font-size:12px;margin-top:8px;font-weight:400">CMM 13.2.1 / 13.2.4: Lepas jumper MAINT MODE ↔ GND pada T1203 agar DME-900 memancarkan Label 350 Maintenance Word.</div>' : ''}
+        </div>
       `}
     </div>
 
@@ -2798,7 +2809,10 @@ function patchCfdsRx(s) {
     const logEl = document.getElementById("cfds-normal-log");
     if (logEl) {
       if (!cf.normal_messages.length) {
-        logEl.innerHTML = '<div class="cfds-empty-msg">NO MAINTENANCE DATA RECEIVED</div>';
+        const dmeHint = !cfdsState.isSimulation && cfdsState.selectedLru && cfdsState.selectedLru.code === "009"
+          ? '<div class="muted" style="font-size:12px;margin-top:8px;font-weight:400">CMM 13.2.1: Lepas jumper MAINT MODE ↔ GND pada T1203 agar DME-900 mengirim Label 356 &amp; Label 350 Normal Mode.</div>'
+          : '';
+        logEl.innerHTML = `<div class="cfds-empty-msg"><div>NO MAINTENANCE DATA RECEIVED</div>${dmeHint}</div>`;
       } else {
         logEl.innerHTML = `
           <div class="cfds-msg-lines">
@@ -2840,10 +2854,19 @@ function patchCfdsRx(s) {
     const discEl = document.getElementById("cfds-discrete-container");
     if (discEl) {
       if (!cf.discrete_has_data) {
-        discEl.innerHTML = '<div class="cfds-empty-msg">NO MAINTENANCE DATA RECEIVED</div>';
+        const dmeHint = !cfdsState.isSimulation && cfdsState.selectedLru && cfdsState.selectedLru.code === "009"
+          ? '<div class="muted" style="font-size:12px;margin-top:8px;font-weight:400">CMM 13.2.1 / 13.2.4: Lepas jumper MAINT MODE ↔ GND pada T1203 agar DME-900 memancarkan Label 350 Maintenance Word.</div>'
+          : '';
+        discEl.innerHTML = `<div class="cfds-empty-msg"><div>NO MAINTENANCE DATA RECEIVED</div>${dmeHint}</div>`;
       } else {
         const df = cf.discrete_fields;
+        const liveBanner = df.raw_hex ? `
+          <div class="cfds-log-line mono" style="margin-bottom:10px;padding:8px 12px;border-radius:6px;background:rgba(13,148,136,0.08);border:1px solid rgba(13,148,136,0.25);font-size:12px">
+            LIVE LBL ${escAttr(df.label || '350')}: <strong>${escAttr(df.raw_hex)}</strong> &nbsp;|&nbsp; SSM: <strong>${escAttr(df.ssm || 'NML')}</strong> &nbsp;|&nbsp; SDI: <strong>${escAttr(df.sdi || '00')}</strong> &nbsp;|&nbsp; <strong>${escAttr(df.bits_11_16 || '')}</strong> &nbsp;|&nbsp; ACTIVE BITS: <strong>${escAttr(df.active_bits || 'NONE')}</strong>
+          </div>
+        ` : '';
         discEl.innerHTML = `
+          ${liveBanner}
           <div class="cfds-discrete-grid">
             <div class="disc-field"><span class="disc-label">FAILURE NUMBER:</span><span class="disc-val mono">${escAttr(df.failure_number || '--')}</span></div>
             <div class="disc-field"><span class="disc-label">FAILURE TYPE CODE:</span><span class="disc-val mono">${escAttr(df.failure_type_code || '--')}</span></div>
